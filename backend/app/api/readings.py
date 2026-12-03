@@ -8,6 +8,7 @@ from app.models import Device, Reading, Sensor
 from app.schemas import ReadingCreate, ReadingRead, UTCDateTime
 from app.security import require_device_key
 from app.services.alerts import evaluate_thresholds, resolve_device_alerts
+from app.services.calibration import calibrate, latest_calibration
 from app.services.quality import QUALITY_RULE_VERSION, evaluate_reading
 
 router = APIRouter(prefix="/readings", tags=["readings"])
@@ -27,20 +28,30 @@ def create_reading(payload: ReadingCreate, db: Session = Depends(get_db), _key: 
     if dup:
         raise HTTPException(status_code=409, detail="reading already stored for this sensor and time")
 
+    # A device that sends only the raw board value (the serial bridge) gets it turned into the
+    # measurement here, so a calibration saved on the dashboard applies at once.
+    value, calibration_id = payload.value, payload.calibration_id
+    if value is None and payload.raw_value is not None:
+        cal = latest_calibration(db, sensor.id)
+        if cal is not None:
+            value, calibration_id = round(calibrate(cal.points, payload.raw_value), 4), cal.id
+        elif not sensor.raw_unit:  # the board line is already in the sensor's unit (e.g. temperature)
+            value = payload.raw_value
+
     reading = Reading(
         tank_id=sensor.tank_id,
         device_id=sensor.device_id,
         sensor_id=sensor.id,
         metric=sensor.metric,
-        value=payload.value,
+        value=value,
         unit=sensor.unit,
         observed_at=payload.observed_at,
         sequence_no=payload.sequence_no,
-        quality_status=evaluate_reading(payload.value, sensor.physical_min, sensor.physical_max),
+        quality_status=evaluate_reading(value, sensor.physical_min, sensor.physical_max),
         quality_rule_version=QUALITY_RULE_VERSION,
-        calibration_id=payload.calibration_id,
+        calibration_id=calibration_id,
         source=payload.source,
-        raw_value=payload.raw_value if payload.raw_value is not None else payload.value,
+        raw_value=payload.raw_value if payload.raw_value is not None else value,
         raw_payload=payload.raw_payload,
     )
     db.add(reading)

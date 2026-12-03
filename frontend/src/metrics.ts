@@ -73,8 +73,10 @@ export function extremes(points: Point[]) {
 export const timeFmt = (t: number, withDay = false) =>
   new Date(t).toLocaleString(undefined, withDay ? { weekday: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
 
+export const secondsSince = (iso: string) => (Date.now() - Date.parse(iso)) / 1000;
+
 export function ago(iso: string): string {
-  const secs = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  const secs = Math.max(0, Math.round(secondsSince(iso)));
   if (secs < 60) return `${secs} s ago`; // live sensor checks need seconds
   const mins = Math.round(secs / 60);
   if (mins < 60) return `${mins} min ago`;

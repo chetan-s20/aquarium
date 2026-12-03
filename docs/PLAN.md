@@ -443,6 +443,11 @@ Everything left needs the farm's hardware, its data or a decision from the team.
   burst of activity for up to 80 s (`test_whole_view_changing_is_not_a_fish_or_activity`).
   (3) `track_fish.py --preview-port 8082` shows the detections live, each fish circled.
 
+- **Sensor setup on the Sensors page (3 Dec).** Which board line feeds which measurement (a new probe
+  is mapped there, no code change) and probe calibration from reference points (live volts,
+  history kept, applies to the next reading). The bridge sends raw lines; `POST /readings` applies
+  the mapping's calibration (`app/services/calibration.py`). Migration `b3e9d2a41c07`. Tests:
+  `tests/test_sensor_setup.py` (4). `run.ps1` installs what is missing and finds the ESP32 itself.
 - **Next: fish vision.** Detection that knows fish (not just motion), species, tags, hiding and
   anomalies, labelled on the live view: plan in [FISH_VISION_PLAN.md](FISH_VISION_PLAN.md).
 
@@ -458,26 +463,24 @@ Everything left needs the farm's hardware, its data or a decision from the team.
 2. **Fix the pH probe's signal, then calibrate it.** In tank water it reads 0.155 V (raw 16–27 of
    4095): the ESP32 sees almost nothing. pH boards usually give roughly 1.5–2.5 V in neutral water.
    Check the probe's BNC plug on its board, the board's power (V+ and GND), and that its output pin
-   goes to the ADC pin the firmware reads. Once steady: probe in pH 7 buffer, note the volts in the bridge log; rinse,
-   pH 4 buffer, note the volts; restart the bridge with `--ph 7=<volts>,4=<volts>`. Check with a third
-   buffer or a test kit. Repeat monthly: probes drift (§8).
+   goes to the ADC pin the firmware reads. Once steady, on the Sensors page's **Sensor setup**: probe
+   in pH 7 buffer, wait for the volts to settle, **Add point** with 7; rinse, pH 4 buffer, **Add point**
+   with 4; **Save calibration**. Check with a third buffer or a test kit. Repeat monthly: probes drift (§8).
 3. **Calibrate turbidity.** The 0 NTU point is measured: 1.657 V in clear tank water (3 Dec). The
-   second point needs a known cloudiness, from a formazin standard or a handheld turbidity meter:
-   `--turbidity 0=1.657,<NTU>=<volts>`. A straight line through two
-   points; the probe's response is curved, so add points if a meter disagrees.
+   second point needs a known cloudiness, from a formazin standard or a handheld turbidity meter, added
+   the same way on the Sensor setup. Between points the reading follows a straight line; the probe's
+   response is curved, so add more points if a meter disagrees.
 4. **Confirm species and limits.** The temperature limits are for Indian carps (24–32 °C), so a 21 °C
    bench tank alerts now. Set per-tank limits (`thresholds.tank_id`) once the species is known.
 5. **Keep it running.** The API, the serial bridge and the camera script must start with the PC
    (Windows Task Scheduler, or Docker on a Linux box). The device-offline alert fires after 10 min of
    silence from the board or the camera. Use PostgreSQL and `RETENTION_DAYS` for long runs.
-6. **Fit a dissolved-oxygen probe: the main measurement.** Have the board print
-   `Dissolved Oxygen: <mg/L>` (or volts, calibrated like pH), add the label to `FIELDS` in
-   `serial_bridge.py`, remove it from `NOT_FITTED` in `seed.py` and re-run the seed. Until then the
+6. **Fit a dissolved-oxygen probe: the main measurement.** Have the board print a line such as
+   `Dissolved Oxygen: <mg/L>` (or its volts). It then appears under **Board lines** on the Sensor
+   setup: choose "Oxygen" (and "probe volts" if it reports volts, then calibrate). Until then the
    dawn forecast, the "Tonight" warning and the early-warning model have no input: **check oxygen by
    hand, above all between 02:00 and 07:00.**
-7. **Record each calibration** in the `calibrations` table (date, method, who). There is no screen for
-   it yet. The volts are kept in `raw_value`, so old readings can be recomputed.
-8. **Relays.** If a relay drives the aerator, FISHUT could switch it on for a critical low-oxygen
+7. **Relays.** If a relay drives the aerator, FISHUT could switch it on for a critical low-oxygen
    alert. That needs the oxygen probe first, and a decision: automatic, or a person decides.
-9. Then the 2-week streaming run (Phase 3) and the rest of §9 "Left": SMS alerts and the security
+8. Then the 2-week streaming run (Phase 3) and the rest of §9 "Left": SMS alerts and the security
     work before anything faces a network.

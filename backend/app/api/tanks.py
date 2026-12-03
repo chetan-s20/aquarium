@@ -8,6 +8,7 @@ from app.db import get_db
 from app.models import Reading, Sensor, Tank, Threshold, User
 from app.schemas import SensorStatus, TankCreate, TankRead, ThresholdRead
 from app.services.audit import audit
+from app.services.calibration import latest_calibration
 from app.services.forecast import dawn_do_forecast, next_dawn
 
 router = APIRouter(prefix="/tanks", tags=["tanks"])
@@ -48,6 +49,7 @@ def list_sensors(tank_id: str, db: Session = Depends(get_db)):
     sensors = db.query(Sensor).filter(Sensor.tank_id == tank_id).order_by(Sensor.metric).all()
     for s in sensors:
         s.latest = db.query(Reading).filter(Reading.sensor_id == s.id).order_by(Reading.observed_at.desc()).first()
+        s.calibration = latest_calibration(db, s.id)
     return sensors
 
 

@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from app.config import settings
 from app.db import SessionLocal
 from scripts.seed import seed
-from scripts.serial_bridge import Window, two_point
+from scripts.serial_bridge import Window
 
 from conftest import DEVICE
 
@@ -33,6 +33,8 @@ RELAY STATUS
 Relay 1: OFF
 ======================================
 """
+BOOT = "rst:0x1 (POWERON_RESET),boot:0x17 (SPI_FAST_FLASH_BOOT)\nload:0x3fff0030,len:4876\nconfigsip: 0, SPIWP:0xee\n"
+MAPPING = {"Water Temperature": "tank-1-temperature", "pH Voltage": "tank-1-ph", "Turbidity Voltage": "tank-1-turbidity"}
 
 
 def feed(*blocks: str) -> Window:
@@ -47,42 +49,47 @@ def by_sensor(readings):
     return {r["sensor_id"]: r for r in readings}
 
 
-def test_window_averages_and_skips_probe_errors():
-    w = feed(BLOCK.format(t=21.0, ph=0.2), BLOCK.format(t=-127.00, ph=0.4), BLOCK.format(t=22.0, ph=0.3))
-    r = by_sensor(w.readings("tank-1", "2026-12-03T00:00:00+00:00", {}))
-    # MPU chip temperature, raw ADC counts and relays are not stored
-    assert set(r) == {f"tank-1-{m}" for m in ("temperature", "ph", "turbidity", "gyro", "acceleration")}
-    assert r["tank-1-temperature"]["value"] == 21.5  # -127 means "probe not found", not a temperature
-    assert r["tank-1-ph"]["value"] is None and r["tank-1-ph"]["raw_value"] == 0.3  # not calibrated: volts only
+def test_window_reports_every_board_line_and_skips_errors_and_boot_lines():
+    w = feed(BOOT, BLOCK.format(t=21.0, ph=0.2), BLOCK.format(t=-127.00, ph=0.4), BLOCK.format(t=22.0, ph=0.3))
+    lines = w.lines()
+    # the sensor box's axes are combined by the bridge itself, not offered for mapping
+    assert set(lines) == {"Water Temperature", "Turbidity Raw", "Turbidity Voltage", "pH Raw", "pH Voltage", "MPU Temperature"}
+    assert lines["Water Temperature"] == 21.5  # -127 means "probe not found", not a temperature
+    assert lines["pH Voltage"] == 0.3
+
+
+def test_mapped_lines_go_out_raw_and_the_box_is_computed():
+    r = by_sensor(feed(BLOCK.format(t=21.0, ph=0.2)).readings("tank-1", "2026-12-03T00:00:00+00:00", MAPPING))
+    assert set(r) == {"tank-1-temperature", "tank-1-ph", "tank-1-turbidity", "tank-1-gyro", "tank-1-acceleration"}
+    assert r["tank-1-ph"]["raw_value"] == 0.2 and "value" not in r["tank-1-ph"]  # the server calibrates
+    assert r["tank-1-temperature"]["raw_value"] == 21.0
     assert r["tank-1-gyro"]["value"] == round(math.hypot(-1.06, 2.21, 0.21), 3)
     assert r["tank-1-acceleration"]["raw_payload"] == {"x": -5.914, "y": -6.215, "z": -5.061}
-
-
-def test_two_point_calibration():
-    ph = two_point("7=1.62,4=2.12")
-    assert ph(1.62) == 7 and math.isclose(ph(2.12), 4) and math.isclose(ph(1.87), 5.5)
-    r = by_sensor(feed(BLOCK.format(t=21, ph=1.87)).readings("tank-1", "t", {"ph": ph}))
-    assert r["tank-1-ph"]["value"] == 5.5 and r["tank-1-ph"]["raw_value"] == 1.87
+    # unmapped lines are not sent as readings
+    assert "tank-1-turbidity" not in by_sensor(feed(BLOCK.format(t=21, ph=0.2)).readings("tank-1", "t", {"pH Voltage": "tank-1-ph"}))
 
 
 def test_empty_window_stores_nothing():
-    assert Window().readings("tank-1", "t", {}) == []
+    assert Window().readings("tank-1", "t", MAPPING) == [] and Window().lines() == {}
 
 
 def test_real_tank_takes_the_boards_readings(client, monkeypatch):
     monkeypatch.setattr(settings, "simulation_mode", False)
     with SessionLocal() as db:
         assert seed(db) == 0  # registers tank-1, writes no demo data
-    sensors = {s["metric"] for s in client.get("/tanks/tank-1/sensors").json()}
-    assert {"temperature", "ph", "turbidity", "gyro", "acceleration", "fish_activity"} <= sensors
-    assert "dissolved_oxygen" not in sensors  # not fitted yet
+    sensors = client.get("/tanks/tank-1/sensors").json()
+    metrics = {s["metric"] for s in sensors}
+    assert {"temperature", "ph", "turbidity", "gyro", "acceleration", "fish_activity"} <= metrics
+    assert "dissolved_oxygen" not in metrics  # not fitted yet
+    mapping = {s["source_label"]: s["id"] for s in sensors if s["source_label"]}  # what the bridge reads
+    assert mapping == MAPPING
 
     at = datetime.now(timezone.utc).isoformat()
-    for reading in feed(BLOCK.format(t=21.1, ph=0.2)).readings("tank-1", at, {}):
+    for reading in feed(BLOCK.format(t=21.1, ph=0.2)).readings("tank-1", at, mapping):
         assert client.post("/readings", json=reading, headers=DEVICE).status_code == 201
     stored = {r["metric"]: r for r in client.get("/readings", params={"tank_id": "tank-1"}).json()}
-    assert stored["temperature"]["quality_status"] == "valid" and stored["temperature"]["source"] == "sensor"
-    assert stored["ph"]["quality_status"] == "missing" and stored["ph"]["raw_value"] == 0.2  # volts kept
+    assert stored["temperature"]["value"] == 21.1 and stored["temperature"]["quality_status"] == "valid"
+    assert stored["ph"]["quality_status"] == "missing" and stored["ph"]["raw_value"] == 0.2  # volts, not calibrated
 
     live = {s["metric"]: s["latest"] for s in client.get("/tanks/tank-1/sensors").json()}
     assert live["ph"]["raw_value"] == 0.2 and live["temperature"]["value"] == 21.1

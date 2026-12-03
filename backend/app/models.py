@@ -54,6 +54,8 @@ class Device(Base):
     firmware_version: Mapped[Optional[str]] = mapped_column(String(60), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Every "Label: number" line the board printed last, {label: value}: the Sensor setup lists them.
+    board_lines: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
@@ -67,6 +69,10 @@ class Sensor(Base):
     metric: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
     unit: Mapped[str] = mapped_column(String(20), nullable=False)
     interface: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    # The board line that feeds this sensor (e.g. "pH Voltage"), and "V" when that line is probe volts
+    # that only become a measurement through a calibration. Set on the dashboard's Sensor setup.
+    source_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    raw_unit: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     manufacturer: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     serial_number: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
@@ -94,6 +100,8 @@ class Calibration(Base):
     valid_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     performed_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # [{"value": 7.0, "raw": 1.62}, ...]: reference value and what the probe read in it
+    points: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 

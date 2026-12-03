@@ -63,20 +63,30 @@ activity. TDS is not used.
 
 ## Run everything: one command
 
-With the ESP32 board and the USB camera plugged in (first time: install the packages as in "Run it
-locally" below), from the repo root:
+With the ESP32 board and the USB camera plugged in, from the repo root:
 
 ```powershell
 .\run.ps1
 ```
 
-It brings the database up to date, registers `tank-1`, opens one window each for the API, the camera
-stream, the ESP32 board and the dashboard, and opens the **Sensors** page at http://localhost:5173.
+It installs what is missing, then starts everything:
+
+1. **Python 3.11+ and Node.js 20+**: if either is missing it offers to install it with `winget`
+   (you confirm, and accept the licence in winget's own prompt).
+2. **Packages**: PyTorch (the GPU build when there is an NVIDIA card; pip's default is CPU-only), the
+   backend and ML Python packages, and the dashboard's npm packages. Only on the first run or when
+   a requirements file changes, so later starts take seconds.
+3. **The ESP32 board** is found by its USB-serial chip (CH340, CP210x, FTDI or ESP32 USB); with none
+   plugged in it starts without it, with several it asks for `-Port`.
+4. **Database** brought up to date and `tank-1` registered.
+5. One window each for the API, the camera stream, the ESP32 board and the dashboard, then the
+   **Sensors** page opens at http://localhost:5173.
+
 Parts already running are skipped; close a window to stop that part. Options:
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-Port` | `COM5` | ESP32 board's serial port (Device Manager, "Ports") |
+| `-Port` | `auto` | ESP32 board's serial port, e.g. `COM5` (Device Manager, "Ports") |
 | `-Camera` | `1` | USB tank camera (0 is usually the laptop's own camera) |
 | `-Tank` | `tank-1` | Tank id in the dashboard |
 | `-Every` | `5` | Seconds per stored board reading: 5 while checking and calibrating, 60 after |
@@ -135,7 +145,11 @@ cd frontend; npm run dev                                                 # dashb
 
 **Sensors** (top right of the dashboard) lists every sensor with its newest reading, the probe volts
 for pH and turbidity, their range over the last 5 minutes and whether data is arriving; it updates
-every 3 s, and has the calibration steps. The tank page's tiles update every 5 s.
+every 3 s. Its **Sensor setup** section lists every line the board prints and which measurement it
+feeds (map a new probe there, e.g. oxygen, with no code change), and calibrates pH and turbidity:
+probe in a reference solution, wait for the volts to settle, **Add point**, repeat, **Save
+calibration**. It applies to the next reading, with no restart; the history is kept and the volts
+of every reading are stored, so old readings can be recalculated. The tank page's tiles update every 5 s.
 
 `camera_stream.py` owns the camera and serves it as MJPEG: the tank page shows it live, and both
 fish scripts read it as their source. To check what OpenCV detects, run the tracker without `--api` and with `--preview-port 8082`, then
@@ -234,19 +248,20 @@ docker compose run --rm --no-deps mqtt-bridge python scripts/fake_esp32.py --tan
 ```
 
 **Over USB serial (the ESP32 board plugged into the PC).** The board prints a text block about every
-2 s. `scripts/serial_bridge.py` reads it, averages each minute and stores it through `POST /readings`:
+2 s of "Label: number" lines. `scripts/serial_bridge.py` reads them, averages each window and stores
+them through `POST /readings` (`run.ps1` starts it):
 
 ```powershell
 cd backend
-python scripts/serial_bridge.py --port COM5 --tank tank-1
-# after calibrating (pH=volts and NTU=volts, two reference points each; volts come from the bridge's log):
-python scripts/serial_bridge.py --port COM5 --tank tank-1 --ph 7=1.62,4=2.11 --turbidity 0=2.95,100=2.40
+python scripts/serial_bridge.py --port COM5 --tank tank-1 --every 5
 ```
 
-Stored: water temperature, pH, turbidity, gyro (turn rate) and acceleration of the sensor box. Until
-pH and turbidity are calibrated, their readings carry only the probe voltage (`raw_value`) and show as
-"No data". DS18B20 error values (−127, 85) are dropped. The board's chip temperature and relay states
-are not stored.
+Which line feeds which sensor, and the calibrations, come from the dashboard's **Sensor setup**: the
+bridge reads the mapping every window and sends mapped lines as raw values, and the server makes
+the measurement (with the latest calibration for probe volts). It also reports every line it saw,
+for the Sensor setup's list. It computes the sensor box's turn rate and acceleration itself from the
+three axis lines. Until pH and turbidity are calibrated, their readings carry only the probe volts
+(`raw_value`). DS18B20 error values (−127, 85) and the board's boot messages are dropped.
 
 ## Camera and ML (`ml/`)
 

@@ -49,8 +49,24 @@ export type SensorStatus = {
   metric: string;
   unit: string;
   status: string;
+  source_label: string | null; // the board line that feeds it
+  raw_unit: string | null; // "V": that line is probe volts, made a measurement by the calibration
   latest: Reading | null;
+  calibration: Calibration | null;
 };
+
+export type CalibrationPoint = { value: number; raw: number };
+
+export type Calibration = {
+  id: string;
+  calibrated_at: string;
+  method: string;
+  points: CalibrationPoint[] | null;
+  performed_by: string | null;
+  notes: string | null;
+};
+
+export type BoardLines = { device_id: string; device_name: string; lines: Record<string, number>; updated_at: string };
 
 export type Threshold = {
   metric: string;

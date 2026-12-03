@@ -19,3 +19,6 @@ ml/models/
 # OS
 .DS_Store
 Thumbs.db
+
+# run.ps1: which requirements were installed last
+.deps-stamp

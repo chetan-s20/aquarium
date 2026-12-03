@@ -37,6 +37,10 @@ TANKS = [
 REAL_TANKS = [dict(id="tank-1", name="Tank 1")]
 # Probes not fitted yet: no sensor rows, so nothing pretends to measure them.
 NOT_FITTED = {"dissolved_oxygen"}
+# Which line of the ESP32's output feeds each sensor when it is first registered, and "V" for probe
+# volts that need a calibration. After that, the dashboard's Sensor setup owns the mapping.
+BOARD_LINES = {"temperature": ("Water Temperature", None), "ph": ("pH Voltage", "V"),
+               "turbidity": ("Turbidity Voltage", "V")}
 
 # How far a value must recover past the warning limit before an alert closes (stops flapping).
 HYSTERESIS = {"dissolved_oxygen": 0.3, "temperature": 0.5, "ph": 0.1, "turbidity": 5.0}
@@ -72,8 +76,10 @@ def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
             if not demo and metric in NOT_FITTED:
                 continue
             if not db.get(Sensor, sid):
+                label, raw_unit = (None, None) if demo else BOARD_LINES.get(metric, (None, None))
                 db.add(Sensor(
                     id=sid, device_id=f"{t['id']}-{spec['source']}", tank_id=t["id"], metric=metric,
+                    source_label=label, raw_unit=raw_unit,
                     unit=spec["unit"], physical_min=spec["physical"][0], physical_max=spec["physical"][1],
                     sampling_interval_seconds=600 if demo else 60, status=status,
                 ))

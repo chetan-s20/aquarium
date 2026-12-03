@@ -1,19 +1,20 @@
 """ESP32 on USB serial -> API: reads the FISHUT board's text output and stores it through POST /readings.
 
     python scripts/serial_bridge.py --port COM5 --tank tank-1
-    python scripts/serial_bridge.py --port COM5 --tank tank-1 --ph 7=1.62,4=2.11 --turbidity 0=2.95,100=2.40
     env: API_URL (default http://127.0.0.1:8000), DEVICE_API_KEY
 
-The board prints a block about every 2 s: water temperature (DS18B20), turbidity and pH probe
-voltages, and the MPU6050 gyro and accelerometer. Samples are averaged over --every seconds and
-stored as one reading per measurement through the MQTT bridge's posting code, so validation,
-duplicate checks and alerts stay in the API. While the API is down the current window is retried
-until stored; the board's output during that time is not kept.
+The board prints a block about every 2 s of "Label: number" lines (water temperature, turbidity and
+pH probe voltages, MPU6050 gyro and accelerometer, ...). Every --every seconds the bridge:
 
-pH and turbidity probes give volts. Calibrate each with two reference solutions and pass them as
-<value>=<volts>. Until then the reading is stored with no value and the volts in raw_value, so the
-dashboard shows nothing rather than a made-up number. Each window's volts are logged: read the
-calibration volts from there with the probe sitting in each reference solution.
+1. reads which line feeds which sensor from the dashboard's Sensor setup (GET /tanks/<tank>/sensors),
+2. sends each mapped line's average as a raw value; the server turns it into the measurement, with
+   the sensor's latest calibration for probe volts (pH, turbidity), so calibrating needs no restart,
+3. sends the sensor box's turn rate and acceleration, computed here from the three axis lines,
+4. reports every line it saw (PUT /devices/<device>/board-lines), so the Sensor setup can list them.
+
+Posting goes through the MQTT bridge's code: it retries while the API is down (the current window is
+kept until stored; the board's output during that time is not). DS18B20 error values (-127, 85) are
+dropped, and the port is reopened if the USB cable is pulled.
 """
 import argparse
 import json
@@ -24,6 +25,8 @@ import re
 import statistics
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -32,64 +35,54 @@ from scripts.mqtt_bridge import handle, post_reading  # noqa: E402
 
 log = logging.getLogger("serial_bridge")
 
-# Board label -> key. Other lines (raw ADC counts, MPU chip temperature, relays) are ignored.
-FIELDS = {
-    "Water Temperature": "temp", "Turbidity Voltage": "turb_v", "pH Voltage": "ph_v",
-    "Acceleration X": "ax", "Acceleration Y": "ay", "Acceleration Z": "az",
-    "Gyroscope X": "gx", "Gyroscope Y": "gy", "Gyroscope Z": "gz",
-}
-LINE = re.compile(r"^\s*([A-Za-z ]+?):\s*(-?\d+(?:\.\d+)?)")
+# "Label: number", the number ending the line or followed by its unit; not boot lines like "rst:0x1".
+LINE = re.compile(r"^\s*([A-Za-z][A-Za-z0-9 ]*?):\s*(-?\d+(?:\.\d+)?)(?=\s|$)")
+# The sensor box (MPU6050): the bridge itself turns each 3-axis sample into one size, so shaking
+# doesn't average out to zero. These lines are not offered for mapping.
+AXES = {"Acceleration X": "ax", "Acceleration Y": "ay", "Acceleration Z": "az",
+        "Gyroscope X": "gx", "Gyroscope Y": "gy", "Gyroscope Z": "gz"}
 # DS18B20 error values: -127 = probe not found, 85 = power-on value before its first conversion.
 DS18B20_ERRORS = (-127.0, 85.0)
-
-
-def two_point(spec: str):
-    """'7=1.62,4=2.11' (value=volts at two reference points) -> function from volts to value."""
-    (y1, v1), (y2, v2) = (map(float, p.split("=")) for p in spec.split(","))
-    if v1 == v2:
-        raise ValueError("the two calibration points need different volts")
-    # shortcut: straight line through 2 points. Right for pH; a turbidity probe is curved, so add points if a meter disagrees.
-    return lambda v: y1 + (y2 - y1) / (v2 - v1) * (v - v1)
 
 
 class Window:
     """The board's samples over one averaging window."""
 
     def __init__(self):
-        self.samples: dict[str, list[float]] = {}
+        self.samples: dict[str, list[float]] = {}  # board label -> values
+        self.axes: dict[str, list[float]] = {}
 
     def add(self, line: str) -> None:
         m = LINE.match(line)
-        key = FIELDS.get(m.group(1)) if m else None
-        if not key:
+        if not m:
             return
-        value = float(m.group(2))
-        if key == "temp" and value in DS18B20_ERRORS:
+        label, value = m.group(1).strip(), float(m.group(2))
+        key = AXES.get(label)
+        if key is None:
+            if "temperature" in label.lower() and value in DS18B20_ERRORS:
+                return
+            self.samples.setdefault(label, []).append(value)
             return
-        self.samples.setdefault(key, []).append(value)
-        # z is printed last: store this sample's vector size now, so shaking doesn't average out to zero
-        k = key[0]
-        if key in ("az", "gz") and f"{k}x" in self.samples and f"{k}y" in self.samples:
-            size = math.hypot(self.samples[f"{k}x"][-1], self.samples[f"{k}y"][-1], value)
-            self.samples.setdefault(f"{k}_size", []).append(size)
+        self.axes.setdefault(key, []).append(value)
+        k = key[0]  # "a" or "g"; z is printed last: size of this sample's vector
+        if key[1] == "z" and self.axes.get(f"{k}x") and self.axes.get(f"{k}y"):
+            size = math.hypot(self.axes[f"{k}x"][-1], self.axes[f"{k}y"][-1], value)
+            self.axes.setdefault(f"{k}_size", []).append(size)
 
-    def readings(self, tank: str, at: str, cal: dict) -> list[dict]:
-        mean = {k: statistics.fmean(v) for k, v in self.samples.items()}
-        out = []
+    def lines(self) -> dict[str, float]:
+        """Every board line's average: what the Sensor setup offers for mapping."""
+        return {label: round(statistics.fmean(v), 4) for label, v in self.samples.items()}
 
-        def add(metric, value, **extra):
-            out.append({"sensor_id": f"{tank}-{metric}", "observed_at": at,
-                        "value": None if value is None else round(value, 3), **extra})
-
-        if "temp" in mean:
-            add("temperature", mean["temp"])
-        for metric, key in (("ph", "ph_v"), ("turbidity", "turb_v")):
-            if key in mean:
-                volts = round(mean[key], 4)
-                add(metric, cal[metric](volts) if metric in cal else None, raw_value=volts)
+    def readings(self, tank: str, at: str, mapping: dict[str, str]) -> list[dict]:
+        """mapping: board label -> sensor id. Mapped lines go out raw; the server makes the measurement."""
+        lines = self.lines()
+        out = [{"sensor_id": sid, "observed_at": at, "raw_value": lines[label]}
+               for label, sid in mapping.items() if label in lines]
+        mean = {k: statistics.fmean(v) for k, v in self.axes.items()}
         for metric, k in (("gyro", "g"), ("acceleration", "a")):
             if f"{k}_size" in mean:
-                add(metric, mean[f"{k}_size"], raw_payload={a: round(mean[f"{k}{a}"], 3) for a in "xyz"})
+                out.append({"sensor_id": f"{tank}-{metric}", "observed_at": at, "value": round(mean[f"{k}_size"], 3),
+                            "raw_payload": {a: round(mean[f"{k}{a}"], 3) for a in "xyz"}})
         return out
 
 
@@ -100,18 +93,35 @@ def main() -> None:
     ap.add_argument("--port", required=True, help="serial port, e.g. COM5 or /dev/ttyUSB0")
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--tank", required=True, help="tank id in the dashboard, e.g. tank-1")
+    ap.add_argument("--device", help="the board's device id (default: <tank>-water)")
     ap.add_argument("--every", type=int, default=60, help="seconds averaged into one stored reading")
-    ap.add_argument("--ph", type=two_point, help="pH calibration as pH=volts, e.g. 7=1.62,4=2.11")
-    ap.add_argument("--turbidity", type=two_point, help="turbidity calibration as NTU=volts, e.g. 0=2.95,100=2.40")
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     api = os.environ.get("API_URL", "http://127.0.0.1:8000").rstrip("/")
     key = os.environ.get("DEVICE_API_KEY", "dev-device-key-change-me")
-    cal = {m: f for m, f in (("ph", args.ph), ("turbidity", args.turbidity)) if f}
-    for m in ("ph", "turbidity"):
-        if m not in cal:
-            log.warning("%s is not calibrated: storing volts only (see --%s)", m, m)
+    device = args.device or f"{args.tank}-water"
+    mapping: dict[str, str] = {}
+
+    def refresh_mapping() -> None:
+        nonlocal mapping
+        try:
+            with urllib.request.urlopen(f"{api}/tanks/{args.tank}/sensors", timeout=10) as r:
+                new = {s["source_label"]: s["id"] for s in json.load(r) if s.get("source_label")}
+        except (OSError, ValueError) as e:
+            log.warning("could not read the Sensor setup (%s); keeping the last mapping", e)
+            return
+        if new != mapping:
+            log.info("board lines mapped: %s", ", ".join(f"{k} -> {v}" for k, v in new.items()) or "none")
+        mapping = new
+
+    def report_lines(lines: dict[str, float]) -> None:
+        req = urllib.request.Request(f"{api}/devices/{device}/board-lines", data=json.dumps({"lines": lines}).encode(),
+                                     method="PUT", headers={"Content-Type": "application/json", "X-Device-Key": key})
+        try:
+            urllib.request.urlopen(req, timeout=10).close()
+        except (OSError, ValueError) as e:  # only the Sensor setup's list goes stale; readings are unaffected
+            log.warning("could not report the board's lines (%s)", e)
 
     while True:  # reopen the port if the USB cable is pulled or the board resets
         try:
@@ -122,12 +132,13 @@ def main() -> None:
                     window.add(port.readline().decode(errors="replace"))
                     if time.monotonic() < end:
                         continue
-                    readings = window.readings(args.tank, datetime.now(timezone.utc).isoformat(), cal)
+                    refresh_mapping()
+                    readings = window.readings(args.tank, datetime.now(timezone.utc).isoformat(), mapping)
                     if readings:
-                        log.info(", ".join(
-                            f"{r['sensor_id'].removeprefix(args.tank + '-')} {r['value']}"
-                            + (f" ({r['raw_value']} V)" if "raw_value" in r else "") for r in readings))
+                        log.info(", ".join(f"{r['sensor_id'].removeprefix(args.tank + '-')} "
+                                           f"{r.get('value', r.get('raw_value'))}" for r in readings))
                         handle(json.dumps(readings).encode(), lambda r: post_reading(api, key, r))
+                        report_lines(window.lines())
                     else:
                         log.warning("no data from the board in the last %s s", args.every)
                     window, end = Window(), time.monotonic() + args.every

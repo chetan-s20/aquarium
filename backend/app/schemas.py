@@ -47,6 +47,8 @@ class SensorRead(ORM):
     status: str
     physical_min: Optional[float]
     physical_max: Optional[float]
+    source_label: Optional[str] = None
+    raw_unit: Optional[str] = None
 
 
 class ReadingCreate(BaseModel):
@@ -77,8 +79,18 @@ class ReadingRead(ORM):
     raw_value: Optional[float]  # probe volts for pH / turbidity until they are calibrated
 
 
+class CalibrationRead(ORM):
+    id: str
+    calibrated_at: UTCDateTime
+    method: str
+    points: Optional[list[dict]]
+    performed_by: Optional[str]
+    notes: Optional[str]
+
+
 class SensorStatus(SensorRead):
     latest: Optional[ReadingRead] = None
+    calibration: Optional[CalibrationRead] = None
 
 
 class ThresholdRead(ORM):

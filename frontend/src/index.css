@@ -332,3 +332,14 @@ legend { font-family: var(--display); font-weight: 600; font-size: 1.0625rem; pa
 .sensor-table th { color: var(--ink-2); font-weight: 600; font-size: 0.875rem; white-space: nowrap; }
 .sensor-table small { display: block; color: var(--ink-2); font-size: 0.75rem; }
 .steps { padding-left: 1.2em; display: grid; gap: 6px; }
+
+/* sensor setup */
+.setup-h { font-size: 1rem; margin: 18px 0 8px; }
+.sensor-table select { font: inherit; font-size: 16px; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 4px; background: var(--paper); color: var(--ink); max-width: 100%; }
+.cal-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+.cal-card { border: 1px solid var(--rule); border-radius: 6px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.cal-card h4 { margin: 0; }
+.cal-live { margin: 0; font-variant-numeric: tabular-nums; }
+.cal-add { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.cal-add input { width: 9em; }
+.cal-points { margin: 0; padding-left: 1.2em; font-variant-numeric: tabular-nums; }
