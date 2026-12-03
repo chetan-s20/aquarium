@@ -74,6 +74,11 @@ class ReadingRead(ORM):
     sequence_no: Optional[int]
     quality_status: str
     source: str
+    raw_value: Optional[float]  # probe volts for pH / turbidity until they are calibrated
+
+
+class SensorStatus(SensorRead):
+    latest: Optional[ReadingRead] = None
 
 
 class ThresholdRead(ORM):

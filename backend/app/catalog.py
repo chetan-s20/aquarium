@@ -1,6 +1,6 @@
 """The metrics this system records. One place, used by seed, simulator and tests.
 
-Water sensors: dissolved oxygen (primary), temperature, pH, turbidity, ammonium. TDS is not used.
+Water sensors: dissolved oxygen (primary), temperature, pH, turbidity. TDS and ammonia are not used.
 Camera metrics come from ml/fish_activity.py (OpenCV), posted like any sensor.
 
 Thresholds are (low_critical, low_warning, high_warning, high_critical).
@@ -29,12 +29,6 @@ METRICS: dict[str, dict] = {
         "thresholds": (None, None, 50.0, 100.0),
         "reference": "Placeholder: no species-specific NTU limit found; tune per pond",
     },
-    "ammonium": {
-        "unit": "mg/L", "physical": (0.0, 50.0), "source": "water",
-        "thresholds": (None, None, 0.5, 1.0),
-        "reference": "Total ammonia (ammonium ion probe). Placeholder pond guidance: look above 0.5 mg/L; "
-                     "the toxic NH3 share rises with pH and temperature (Emerson 1975), so confirm per species",
-    },
     "fish_activity": {
         "unit": "% motion", "physical": (0.0, 100.0), "source": "camera",
         "thresholds": None,
@@ -44,5 +38,16 @@ METRICS: dict[str, dict] = {
         "unit": "% of motion", "physical": (0.0, 100.0), "source": "camera",
         "thresholds": None,
         "reference": "Share of motion in the top 20% of frame; rises when fish gasp at the surface (hypoxia)",
+    },
+    # MPU6050 on the ESP32 board (scripts/serial_bridge.py): movement of the sensor box, not of the water.
+    "gyro": {
+        "unit": "deg/s", "physical": (0.0, 3500.0), "source": "water",
+        "thresholds": None,
+        "reference": "MPU6050 turn rate, size of the x/y/z vector (axes in raw_payload); recorded, not alerted",
+    },
+    "acceleration": {
+        "unit": "m/s2", "physical": (0.0, 280.0), "source": "water",
+        "thresholds": None,
+        "reference": "MPU6050 acceleration, size of the x/y/z vector; ~9.8 (gravity) at rest; recorded, not alerted",
     },
 }

@@ -8,13 +8,23 @@ its tankmates (a sign it may be unwell). Analysts can download all water reading
 The full problem statement, design, research and roadmap are in **[docs/PLAN.md](docs/PLAN.md)**; every
 dataset used for training and testing (source, licence, split, known problems) is in **[docs/DATASETS.md](docs/DATASETS.md)**.
 
-## Status (28 Nov 2026)
+## Status (3 Dec 2026)
 
-**Built and tested, running on simulated data.** No real sensor or camera is connected yet.
+**Real sensors are connected on a test bench, and simulation is off.** An ESP32 board on USB sends
+water temperature, pH and turbidity probe voltages, and gyro/accelerometer readings through
+`backend/scripts/serial_bridge.py`; a USB camera is shared by the live view and the fish scripts.
+The dashboard's **Sensors** page shows every sensor live. Start everything with `.\run.ps1`.
+
+- Working: temperature, turbidity (volts, awaiting calibration), gyro and accelerometer, camera.
+- The pH probe gives almost no signal (about 0.15 V in water): check its wiring before calibrating.
+- There is **no dissolved-oxygen probe yet**, and no ammonia probe is planned. The tank is empty.
+- Next: fish vision for rohu and catla (labels on the live view, species, on-screen tags, hiding,
+  anomalies): [docs/FISH_VISION_PLAN.md](docs/FISH_VISION_PLAN.md). Go-live steps:
+  [docs/PLAN.md §10](docs/PLAN.md#10-going-live-with-the-connected-hardware-3-dec-2026).
 
 - Software: readings API with quality checks and alerts, MQTT for ESP32 gateways, PostgreSQL,
   operator login, audit log, CSV import/export, and a dashboard for phones to wide screens. The
-  dashboard covers water, ammonium, every fish, camera activity, a "Tonight" low-oxygen warning and a
+  dashboard covers water, every fish, camera activity, a "Tonight" low-oxygen warning and a
   photo check for disease.
 - Models on public data:
 
@@ -27,7 +37,8 @@ dataset used for training and testing (source, licence, split, known problems) i
   The numbers come from web photos, lab zebrafish and a US lake, not this farm.
 
 **Left (needs the farm or the team):**
-- Install probes, an ESP32 gateway and the tank camera, with calibration.
+- Fit a dissolved-oxygen probe, fix the pH probe's signal, calibrate pH and turbidity, mount the camera
+  (side view).
 - SMS / phone alerts.
 - Retrain the models on the farm's own labelled photos, video and sensor data.
 - Confirm the alert limits per species.
@@ -39,25 +50,50 @@ Details: [docs/PLAN.md §7 and §9](docs/PLAN.md#7-roadmap).
 
 | Folder | What it is |
 |---|---|
-| `backend/` | FastAPI + SQLAlchemy + Alembic: readings ingestion, quality checks, alerts, dawn-oxygen forecast, fish behaviour and health, login, CSV import/export, simulator, MQTT bridge (`scripts/mqtt_bridge.py`) and a fake ESP32 (`scripts/fake_esp32.py`) |
-| `frontend/` | React + Vite dashboard: tank page (water, alerts, fish in the tank, camera activity), fish profile pages with a photo check, data download |
-| `ml/` | Fish tracker (OpenCV or YOLO + ByteTrack), activity meter, disease models (Random Forest, CNN), low-oxygen early warning, benchmarks, Docker image |
+| `backend/` | FastAPI + SQLAlchemy + Alembic: readings ingestion, quality checks, alerts, dawn-oxygen forecast, fish behaviour and health, login, CSV import/export, simulator, MQTT bridge (`scripts/mqtt_bridge.py`), USB serial bridge for the ESP32 board (`scripts/serial_bridge.py`) and a fake ESP32 (`scripts/fake_esp32.py`) |
+| `run.ps1` | One command that starts the live system: API, camera stream, ESP32 bridge and dashboard |
+| `frontend/` | React + Vite dashboard: tank page (live tiles, alerts, live camera, fish), Sensors page (live readings and probe volts for calibration), fish profiles with a photo check, data download |
+| `ml/` | Camera stream (one camera shared by everything), fish tracker (OpenCV or YOLO + ByteTrack), activity meter, disease models (Random Forest, CNN), low-oxygen early warning, benchmarks, Docker image |
 | `mqtt/` | Mosquitto broker config |
 | `docker-compose.yml` | PostgreSQL, API + dashboard, MQTT broker and bridge; photo checker with `--profile ml` |
-| `docs/` | `PLAN.md` (plan, roadmap, done vs left), `DATASETS.md` (every dataset) |
+| `docs/` | `PLAN.md` (plan, roadmap, done vs left), `FISH_VISION_PLAN.md` (fish detection, species, tags), `DATASETS.md` (every dataset) |
 
-Measured: **dissolved oxygen**, temperature, pH, turbidity, ammonium, plus camera-based fish activity and surface
+Measured: **dissolved oxygen**, temperature, pH, turbidity, plus camera-based fish activity and surface
 activity. TDS is not used.
 
-## Run it with Docker (recommended)
+## Run everything: one command
+
+With the ESP32 board and the USB camera plugged in (first time: install the packages as in "Run it
+locally" below), from the repo root:
+
+```powershell
+.\run.ps1
+```
+
+It brings the database up to date, registers `tank-1`, opens one window each for the API, the camera
+stream, the ESP32 board and the dashboard, and opens the **Sensors** page at http://localhost:5173.
+Parts already running are skipped; close a window to stop that part. Options:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-Port` | `COM5` | ESP32 board's serial port (Device Manager, "Ports") |
+| `-Camera` | `1` | USB tank camera (0 is usually the laptop's own camera) |
+| `-Tank` | `tank-1` | Tank id in the dashboard |
+| `-Every` | `5` | Seconds per stored board reading: 5 while checking and calibrating, 60 after |
+| `-Fish`, `-MaxFish` | off, 6 | Also run fish activity and the fish tracker (once fish are in the tank) |
+
+Close the Windows Camera app first: only one program can use a camera. If PowerShell blocks
+scripts on a PC: `powershell -ExecutionPolicy Bypass -File run.ps1`.
+
+## Run it with Docker (server, no sensors)
 
 ```bash
 docker compose up -d --build                 # http://127.0.0.1:8000 (dashboard + API, API docs at /docs)
 docker compose --profile ml up -d --build    # also the photo checker (needs a trained CNN, see below)
 ```
 
-This starts PostgreSQL, the API serving the built dashboard (migrations and the demo seed run on
-start), the MQTT broker on port 1883 and the bridge. Data is kept in the `pgdata` volume.
+This starts PostgreSQL, the API serving the built dashboard (migrations and the seed run on start;
+`SIMULATION_MODE=true` gives the demo tanks), the MQTT broker on port 1883 and the bridge. Data is kept in the `pgdata` volume.
 
 ## Run it locally (development)
 
@@ -69,7 +105,7 @@ cd backend
 python -m pip install -r requirements.txt
 copy ..\.env.example ..\.env          # optional: defaults work for local dev
 python -m alembic upgrade head
-python scripts/seed.py                # 2 demo tanks, 12 fish each, SIMULATED data
+python scripts/seed.py                # registers tank-1 (with SIMULATION_MODE=true: 2 demo tanks, SIMULATED data)
 python -m uvicorn app.main:app --reload
 
 # 2. Dashboard  (http://localhost:5173), in a second terminal
@@ -78,9 +114,36 @@ npm install
 npm run dev
 ```
 
-The dashboard shows a "Demo data" banner while `SIMULATION_MODE=true`. **Update demo data to now**
-fills in simulated readings and fish movements since the last ones. Set `SIMULATION_MODE=false` once real sensors are
-connected.
+Simulation is off by default: the seed registers the real tank (`tank-1`) and writes no data. For a
+demo, set `SIMULATION_MODE=true` on an empty database. The seed then creates two demo tanks with
+simulated history, the dashboard shows a "Demo data" banner, and **Update demo data to now** fills in
+simulated readings and fish movements. Never mix the two in one database.
+
+## Run it live (real sensors and camera)
+
+`.\run.ps1` (above) starts these for you. By hand, one per terminal from the repo root (on the bench
+PC the ESP32 is COM5 and the USB camera is index 1):
+
+```powershell
+cd backend; python -m uvicorn app.main:app                               # API, http://127.0.0.1:8000
+cd backend; python scripts/serial_bridge.py --port COM5 --tank tank-1 --every 5   # ESP32 board; 5 s while checking and calibrating, 60 s (default) after
+python ml/camera_stream.py --source 1 --tank tank-1                      # shares the camera: http://127.0.0.1:8081/tank-1.mjpg
+python ml/fish_activity.py --source http://127.0.0.1:8081/tank-1.mjpg --roi 0,45,385,350 --tank tank-1 --api http://127.0.0.1:8000
+python ml/track_fish.py --source http://127.0.0.1:8081/tank-1.mjpg --roi 0,45,385,350 --tank tank-1 --max-fish 1 --api http://127.0.0.1:8000
+cd frontend; npm run dev                                                 # dashboard, http://localhost:5173
+```
+
+**Sensors** (top right of the dashboard) lists every sensor with its newest reading, the probe volts
+for pH and turbidity, their range over the last 5 minutes and whether data is arriving; it updates
+every 3 s, and has the calibration steps. The tank page's tiles update every 5 s.
+
+`camera_stream.py` owns the camera and serves it as MJPEG: the tank page shows it live, and both
+fish scripts read it as their source. To check what OpenCV detects, run the tracker without `--api` and with `--preview-port 8082`, then
+open `http://127.0.0.1:8082/tank-1.mjpg`: every detected fish is circled and numbered, nothing is stored.
+
+`--roi x,y,w,h` crops the frame to the water, so movement on
+the desk beside the tank isn't counted; redraw it whenever the camera moves. `--max-fish` is the
+number of fish in the tank.
 
 If you have an older `aquarium.db` (Phase 1 TDS sensors, or the `pond-a` / `nursery-b` demo tanks), delete or
 rename it before running `alembic upgrade head` and the seed.
@@ -170,14 +233,30 @@ acknowledges a message only after the API has stored it. To try it without hardw
 docker compose run --rm --no-deps mqtt-bridge python scripts/fake_esp32.py --tank tank-a --every 60
 ```
 
+**Over USB serial (the ESP32 board plugged into the PC).** The board prints a text block about every
+2 s. `scripts/serial_bridge.py` reads it, averages each minute and stores it through `POST /readings`:
+
+```powershell
+cd backend
+python scripts/serial_bridge.py --port COM5 --tank tank-1
+# after calibrating (pH=volts and NTU=volts, two reference points each; volts come from the bridge's log):
+python scripts/serial_bridge.py --port COM5 --tank tank-1 --ph 7=1.62,4=2.11 --turbidity 0=2.95,100=2.40
+```
+
+Stored: water temperature, pH, turbidity, gyro (turn rate) and acceleration of the sensor box. Until
+pH and turbidity are calibrated, their readings carry only the probe voltage (`raw_value`) and show as
+"No data". DS18B20 error values (−127, 85) are dropped. The board's chip temperature and relay states
+are not stored.
+
 ## Camera and ML (`ml/`)
 
 Install with `python -m pip install -r ml/requirements.txt` plus CPU PyTorch, or use the Docker image
 (`docker build -t fishut-ml ml`; see [ml/README.md](ml/README.md)).
 
 ```powershell
-# Fish behaviour from a fixed tank camera (OpenCV), posted to the dashboard:
-python ml/fish_activity.py --source 0 --tank tank-a --api http://127.0.0.1:8000
+# Fish behaviour from a fixed tank camera (OpenCV), posted to the dashboard.
+# On the bench PC the USB tank camera is index 1 (0 is the laptop's own camera):
+python ml/fish_activity.py --source 1 --tank tank-1 --api http://127.0.0.1:8000
 python ml/fish_activity.py --source tank.mp4 --start 2026-11-19T05:00:00Z --csv activity.csv
 
 # Fish-disease models (download the Kaggle images automatically, no login needed):
@@ -206,8 +285,8 @@ three most likely conditions.
 ## Tests
 
 ```powershell
-cd backend; python -m pytest -q     # 43 tests: API, alerts, forecast, MQTT bridge, photo check, fish behaviour + health
-cd ..; python -m pytest -q ml       # 15 tests: tracker, activity meter, data splits, YOLO labels, early-warning labels
+cd backend; python -m pytest -q     # 48 tests: API, alerts, forecast, MQTT + serial bridges, photo check, fish behaviour + health
+cd ..; python -m pytest -q ml       # 18 tests: tracker, activity meter, camera stream, data splits, YOLO labels, early-warning labels
 cd frontend; npm run build          # type-check and build
 
 # Score the fish tracker on real zebrafish with hand-labelled identities (3D-ZeF20, front camera).
@@ -223,7 +302,7 @@ The ML tests also run in the Docker image:
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | `sqlite:///./aquarium.db` | Use `postgresql+psycopg://...` in production |
-| `SIMULATION_MODE` | `true` | Allows the simulator and shows the demo banner |
+| `SIMULATION_MODE` | `false` | `true` = demo tanks with simulated data, the simulator and the demo banner |
 | `FARM_UTC_OFFSET_HOURS` | `5.5` | Puts the simulated dawn oxygen low at local dawn |
 | `DEVICE_API_KEY` | dev value | Devices post readings with `X-Device-Key` |
 | `OPERATOR_PASSWORD` | `letmein` | Password of the seeded `operator` account |
@@ -239,7 +318,7 @@ demo data. Devices keep using `X-Device-Key`.
 
 ## Important caveats
 
-- Alert limits (including ammonium) are general warm-water pond guidance (Boyd 1982 / ICAR).
+- Alert limits are general warm-water pond guidance (Boyd 1982 / ICAR).
   Confirm them for your species.
 - All demo readings are `source=simulator`. They are not measurements.
 - Every model was trained and scored on public data: web photos, lab zebrafish, a US lake. The numbers

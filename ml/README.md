@@ -14,6 +14,7 @@ Datasets, pretrained weights and trained models stay under `data/` and `ml/model
 |---|---|
 | `vision.py` | Shared OpenCV code: image features (CLAHE, HSV histograms, HOG) and `ActivityMeter` (MOG2 motion) |
 | `track_fish.py` | Tracks every fish (OpenCV detection + ByteTrack + re-linking) and posts each fish's positions to the API |
+| `camera_stream.py` | Owns the tank camera and serves it as MJPEG: the dashboard's live view, and the `--source` for the two scripts below (Windows lets one program use a camera) |
 | `fish_activity.py` | Video or camera to `fish_activity` and `surface_activity` readings, posted to the API and/or a CSV |
 | `download_dataset.py` | Downloads the Kaggle fish-disease images with `kagglehub.dataset_download()` |
 | `disease_data.py` | One cleaned, de-duplicated split of the disease images, shared by every model so scores compare |

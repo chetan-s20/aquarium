@@ -48,6 +48,13 @@ def ingest_positions(db: Session, tank: Tank, items: list[dict]) -> dict:
     count = len(fish_by_key)
     created = 0
     for it in items:
+        old = fish_by_key.get(it["track_key"])
+        if old is not None and old.status == "removed":
+            # Trackers number fish from 1 on every run: a removed fish keeps its history and frees the
+            # key (unique per tank), so the positions start a new fish instead of vanishing into it.
+            old.track_key = f"{old.track_key}~removed~{old.id[:8]}"
+            del fish_by_key[it["track_key"]]
+            db.flush()
         if it["track_key"] not in fish_by_key:
             count += 1
             created += 1

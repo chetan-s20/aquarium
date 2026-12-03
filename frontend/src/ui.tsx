@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { FishStatus, Threshold } from "./api";
-import { STATUS_LABEL, type Status } from "./metrics";
+import { metricInfo, STATUS_LABEL, type Status } from "./metrics";
 
 /* ---------- routing: #/tank/<id>, #/fish/<id>, #/download ---------- */
 
@@ -124,7 +124,6 @@ export function waterVerdict(latest: Record<string, number | undefined>, limits:
     { metric: "temperature", low: ["Water is too cold", "Check the heater, or cover the tank at night."], high: ["Water is too warm", "Shade the tank and add aeration: warm water holds less oxygen."] },
     { metric: "ph", low: ["Water is too acidic", "Do a partial water change and check the buffer (lime)."], high: ["Water is too alkaline", "Do a partial water change and check for algae bloom."] },
     { metric: "turbidity", low: ["Water is very clear", "No action needed."], high: ["Water is very cloudy", "Check the filter, cut feeding a little and consider a water change."] },
-    { metric: "ammonium", low: ["Ammonia is very low", "No action needed."], high: ["Ammonia is high", "Stop feeding for a day, do a partial water change and add aeration. Ammonia is more toxic in warm, high-pH water."] },
   ];
   let worst: Verdict | null = null;
   for (const c of checks) {
@@ -139,5 +138,10 @@ export function waterVerdict(latest: Record<string, number | undefined>, limits:
     const tone: Status = crit ? "critical" : "warning";
     if (!worst || (tone === "critical" && worst.tone !== "critical")) worst = { tone, title: crit ? `${title}: act now` : title, advice };
   }
-  return worst ?? { tone: "good", title: "Water is healthy", advice: "All readings are in the safe range. No action needed." };
+  if (worst) return worst;
+  // A probe that isn't fitted or calibrated must never count as "healthy", above all oxygen.
+  const unmeasured = checks.filter((c) => latest[c.metric] == null && lim(c.metric)).map((c) => metricInfo(c.metric)?.label ?? c.metric);
+  if (unmeasured.length)
+    return { tone: "none", title: "No problems in the readings we have", advice: `Not measured right now: ${unmeasured.join(", ")}. Check ${unmeasured.length > 1 ? "them" : "it"} by hand.` };
+  return { tone: "good", title: "Water is healthy", advice: "All readings are in the safe range. No action needed." };
 }

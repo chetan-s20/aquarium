@@ -1,7 +1,10 @@
-"""Create demo tanks, devices, sensors, thresholds and a week of SIMULATED readings.
+"""Create the operator account, thresholds, tanks, devices and sensors.
+
+SIMULATION_MODE=true: two demo tanks and a week of SIMULATED readings and fish positions.
+SIMULATION_MODE=false (default): only the real set-up in REAL_TANKS, no readings.
 
 Run after `alembic upgrade head`:  python scripts/seed.py [--hours 168]
-Safe to re-run: existing rows are kept and readings are only topped up to now.
+Safe to re-run: existing rows are kept and demo readings are only topped up to now.
 """
 import argparse
 import os
@@ -29,8 +32,14 @@ TANKS = [
          volume_liters=450, location="Hatchery shed", length_cm=120, depth_cm=55),
 ]
 
+# The real set-up (3 Dec 2026): one tank, an ESP32 board on USB (scripts/serial_bridge.py) and a USB
+# camera (ml/fish_activity.py, ml/track_fish.py). Fill in species and the camera's view size once known.
+REAL_TANKS = [dict(id="tank-1", name="Tank 1")]
+# Probes not fitted yet: no sensor rows, so nothing pretends to measure them.
+NOT_FITTED = {"dissolved_oxygen"}
+
 # How far a value must recover past the warning limit before an alert closes (stops flapping).
-HYSTERESIS = {"dissolved_oxygen": 0.3, "temperature": 0.5, "ph": 0.1, "turbidity": 5.0, "ammonium": 0.05}
+HYSTERESIS = {"dissolved_oxygen": 0.3, "temperature": 0.5, "ph": 0.1, "turbidity": 5.0}
 
 
 def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
@@ -47,24 +56,30 @@ def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
                 hysteresis=HYSTERESIS[metric],
                 source="provisional - confirm per species", reference=spec["reference"],
             ))
-    for t in TANKS:
+    demo = settings.simulation_mode
+    status = "simulated" if demo else "active"
+    for t in TANKS if demo else REAL_TANKS:
         if not db.get(Tank, t["id"]):
             db.add(Tank(**t))
             db.flush()  # PostgreSQL enforces foreign keys: the tank row must exist before its devices
         for kind, dtype in (("water", "water_probe"), ("camera", "camera")):
             did = f"{t['id']}-{kind}"
             if not db.get(Device, did):
-                db.add(Device(id=did, tank_id=t["id"], name=f"{t['name']} {kind}", device_type=dtype, status="simulated"))
+                db.add(Device(id=did, tank_id=t["id"], name=f"{t['name']} {kind}", device_type=dtype, status=status))
         db.flush()  # devices before the sensors that reference them
         for metric, spec in METRICS.items():
             sid = f"{t['id']}-{metric}"
+            if not demo and metric in NOT_FITTED:
+                continue
             if not db.get(Sensor, sid):
                 db.add(Sensor(
                     id=sid, device_id=f"{t['id']}-{spec['source']}", tank_id=t["id"], metric=metric,
                     unit=spec["unit"], physical_min=spec["physical"][0], physical_max=spec["physical"][1],
-                    sampling_interval_seconds=600, status="simulated",
+                    sampling_interval_seconds=600 if demo else 60, status=status,
                 ))
     db.commit()
+    if not demo:
+        return 0
     n = sum(run_simulation(db, t["id"], hours=hours, seed=i) for i, t in enumerate(TANKS))
     for i, t in enumerate(TANKS):
         simulate_fish(db, t["id"], hours=fish_hours, seed=i)
@@ -77,4 +92,7 @@ if __name__ == "__main__":
     args = ap.parse_args()
     with SessionLocal() as session:
         n = seed(session, args.hours)
-    print(f"Seeded demo tanks; inserted {n} SIMULATED readings and 48 h of SIMULATED fish positions.")
+    if settings.simulation_mode:
+        print(f"Seeded demo tanks; inserted {n} SIMULATED readings and 48 h of SIMULATED fish positions.")
+    else:
+        print(f"Registered {', '.join(t['id'] for t in REAL_TANKS)} (SIMULATION_MODE=false: no demo data).")

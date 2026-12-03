@@ -46,8 +46,9 @@ class HttpFile(io.RawIOBase):
 
     def __init__(self, url: str):
         self.url, self.pos = url, 0
-        with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=60) as r:
-            self.size = int(r.headers["Content-Length"])
+        # size from a 1-byte read: signed S3 links (Mendeley's zips) refuse HEAD requests
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"Range": "bytes=0-0"}), timeout=60) as r:
+            self.size = int(r.headers["Content-Range"].rsplit("/", 1)[1])
 
     def seekable(self):
         return True

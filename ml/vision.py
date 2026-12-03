@@ -55,6 +55,11 @@ def image_features(img: np.ndarray) -> np.ndarray:
     return np.concatenate([color, hog(gray), extra]).astype(np.float32)
 
 
+# More than this share of the view changing at once is the camera moving or a light switching, not fish:
+# the detectors then take the new view as their background instead of reporting it as motion.
+SCENE_CHANGE = 0.4
+
+
 class ActivityMeter:
     """Fish movement from a fixed camera via background subtraction (MOG2).
 
@@ -76,5 +81,8 @@ class ActivityMeter:
         small = cv2.GaussianBlur(small, (5, 5), 0)  # ignore ripples / sensor noise
         mask = cv2.morphologyEx(self.bg.apply(small), cv2.MORPH_OPEN, self.kernel)
         moving = cv2.countNonZero(mask)
-        top = cv2.countNonZero(mask[: max(1, int(mask.shape[0] * self.surface_band))])
+        if moving > SCENE_CHANGE * mask.size:
+            self.bg.apply(small, learningRate=1.0)  # start again from this view
+            return 0.0, 0.0
+        top =cv2.countNonZero(mask[: max(1, int(mask.shape[0] * self.surface_band))])
         return 100.0 * moving / mask.size, (100.0 * top / moving if moving else 0.0)

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, type Alert, type FishReport, type Reading, type Tank, type Threshold } from "./api";
+import { api, type Alert, type FishReport, type Reading, type SensorStatus, type Tank, type Threshold } from "./api";
 import { TrendChart } from "./charts";
-import { ago, fmt, latestValid, METRICS, metricInfo, series, statusOf, timeFmt, type MetricKey } from "./metrics";
-import { DayPicker, FishIcon, FishStatusMark, FISH_STATUS, lastDays, StatusMark, TankScene, waterVerdict } from "./ui";
+import { ago, fmt, METRICS, metricInfo, series, statusOf, timeFmt, type MetricKey, type Point } from "./metrics";
+import { DayPicker, FishIcon, FishStatusMark, lastDays, StatusMark, waterVerdict } from "./ui";
 
 const REFRESH_MS = 60_000;
 const WATER = METRICS.filter((m) => m.group === "water");
 const CAMERA = METRICS.filter((m) => m.group === "camera");
+const TILES = METRICS.filter((m) => m.group !== "camera"); // water probes, then the sensor box
+const LIVE_MS = 5_000;
+// ml/camera_stream.py; on the same machine as the dashboard unless VITE_CAMERA_URL says otherwise
+const CAMERA_URL: string = import.meta.env.VITE_CAMERA_URL ?? `http://${window.location.hostname}:8081`;
 
 export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (e: string | null) => void; refreshKey: number }) {
   const days = useMemo(() => lastDays(3), []);
@@ -16,7 +20,16 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [report, setReport] = useState<FishReport | null>(null);
   const [dawnDo, setDawnDo] = useState<number | null>(null);
-  const [chartMetric, setChartMetric] = useState<MetricKey>("dissolved_oxygen");
+  const [picked, setChartMetric] = useState<MetricKey | null>(null);
+  const [live, setLive] = useState<SensorStatus[]>([]);
+
+  // Newest reading of every sensor, every few seconds: the tiles are live, the charts refresh each minute.
+  useEffect(() => {
+    const poll = () => api<SensorStatus[]>(`/tanks/${tank.id}/sensors`).then(setLive).catch(() => null);
+    poll();
+    const id = setInterval(poll, LIVE_MS);
+    return () => clearInterval(id);
+  }, [tank.id]);
 
   const load = useCallback(async () => {
     const start = new Date(Date.now() - 24 * 3600_000).toISOString();
@@ -46,10 +59,18 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
   }, [load, refreshKey]);
 
   const points = useMemo(() => Object.fromEntries(METRICS.map((m) => [m.key, series(readings, m.key)])), [readings]);
-  const latest = Object.fromEntries(WATER.map((m) => [m.key, latestValid(points[m.key] ?? [])?.v ?? undefined]));
+  const liveOf = (k: string) => live.find((s) => s.metric === k)?.latest ?? null;
+  const latest: Record<string, number | undefined> = Object.fromEntries(
+    TILES.map((m) => {
+      const r = liveOf(m.key);
+      return [m.key, r?.quality_status === "valid" ? (r.value ?? undefined) : undefined];
+    }),
+  );
+  // until a tile is clicked, chart the first measurement that has data (oxygen, once a probe is fitted)
+  const chartMetric = picked ?? WATER.find((m) => latest[m.key] != null)?.key ?? "dissolved_oxygen";
   const limit = (k: string) => limits.find((t) => t.metric === k);
-  const lastReading = readings.at(-1)?.observed_at;
-  const verdict = waterVerdict(latest, limits, readings.length > 0);
+  const lastReading = live.map((s) => s.latest?.observed_at ?? "").sort().at(-1);
+  const verdict = waterVerdict(latest, limits, Boolean(lastReading));
   const active = alerts.filter((a) => a.status !== "resolved");
   // Shown only as a heads-up when low: the forecast isn't validated on real nights, so it must never reassure.
   const doLimit = limit("dissolved_oxygen");
@@ -88,16 +109,20 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
         )}
 
         <div className="tiles">
-          {WATER.map((m) => {
+          {TILES.map((m) => {
             const st = statusOf(latest[m.key], limit(m.key));
+            const volts = latest[m.key] == null ? liveOf(m.key)?.raw_value : null; // uncalibrated probe: show its volts
             return (
               <button key={m.key} className={`tile${chartMetric === m.key ? " on" : ""}`} onClick={() => setChartMetric(m.key)} aria-pressed={chartMetric === m.key}>
                 <span className="tile-label">{m.label}</span>
                 <span className="tile-value">
-                  {fmt(latest[m.key], m.key)}
-                  <span className="tile-unit">{m.unit}</span>
+                  {volts != null ? volts.toFixed(3) : fmt(latest[m.key], m.key)}
+                  <span className="tile-unit">{volts != null ? "V" : m.unit}</span>
                 </span>
-                <StatusMark status={st} label={st === "none" ? "No limit set" : undefined} />
+                <StatusMark
+                  status={st}
+                  label={volts != null ? "Not calibrated" : st === "none" ? (latest[m.key] == null ? "No data" : "No limit set") : undefined}
+                />
               </button>
             );
           })}
@@ -145,51 +170,15 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
                   {n} {s === "check" ? (n === 1 ? "needs a check" : "need a check") : s === "watch" ? "to keep an eye on" : "healthy"}
                 </span>
               ))}
-              .
+              {counts.some(([, n]) => n) && "."}
             </p>
           </div>
           <DayPicker value={day} onChange={setDay} days={days} />
         </div>
 
-        <TankScene label={`Where the fish in ${tank.name} were last seen`} ratio={(report?.tank_length_cm ?? 120) / (report?.tank_depth_cm ?? 50)}>
-          {inTank.map(
-            (f) =>
-              f.last_position && (
-                <a
-                  key={f.id}
-                  href={`#/fish/${f.id}`}
-                  className={`scene-fish st-${f.status}`}
-                  style={{ left: `${f.last_position.x * 100}%`, top: `${f.last_position.y * 100}%` }}
-                  aria-label={`${f.name}: ${FISH_STATUS[f.status].label}`}
-                  title={`${f.name}: ${FISH_STATUS[f.status].label}`}
-                >
-                  {(f.status === "check" || f.status === "watch") && <span className={`badge b-${f.status}`}>!</span>}
-                  <FishIcon
-                    color={f.color_hex}
-                    size={34}
-                    facing={f.last_position.heading}
-                    faded={f.flags.some((fl) => fl.text.startsWith("Not seen"))} // old position, not where it is now
-                  />
-                  <span className="scene-name">{f.name}</span>
-                </a>
-              ),
-          )}
-        </TankScene>
-        <p className="hint scene-note">
-          Where each fish was last seen. Click a fish to see its day. A <span className="badge inline b-check">!</span> marks fish that need attention.
-        </p>
+        <LiveView tankId={tank.id} name={tank.name} />
 
-        <div className="two camera-charts">
-          {CAMERA.map((m) => (
-            <div key={m.key}>
-              <p className="chart-title">
-                {m.label} over the last 24 hours
-                <small className="chart-note">{m.hint}</small>
-              </p>
-              <TrendChart points={points[m.key] ?? []} metric={m.key} height={140} />
-            </div>
-          ))}
-        </div>
+        <SmallCharts metrics={CAMERA} points={points} />
 
         <ul className="fish-grid">
           {fish.map((f) => (
@@ -216,4 +205,40 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
       </section>
     </div>
   );
+}
+
+function SmallCharts({ metrics, points }: { metrics: typeof METRICS; points: Record<string, Point[]> }) {
+  return (
+    <div className="two camera-charts">
+      {metrics.map((m) => (
+        <div key={m.key}>
+          <p className="chart-title">
+            {m.label} over the last 24 hours
+            <small className="chart-note">{m.hint}</small>
+          </p>
+          <TrendChart points={points[m.key] ?? []} metric={m.key} height={140} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function LiveView({ tankId, name }: { tankId: string; name: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const [off, setOff] = useState(false);
+  useEffect(() => {
+    if (!off) return;
+    const id = setTimeout(() => {
+      setOff(false);
+      setAttempt((n) => n + 1); // new URL, so the browser asks the camera again
+    }, 10_000);
+    return () => clearTimeout(id);
+  }, [off]);
+  if (off)
+    return (
+      <p className="hint live-off">
+        Live camera is off. Start it with <code>python ml/camera_stream.py --source 1 --tank {tankId}</code>. Trying again every 10 s.
+      </p>
+    );
+  return <img className="live-view" src={`${CAMERA_URL}/${tankId}.mjpg?try=${attempt}`} alt={`Live camera view of ${name}`} onError={() => setOff(true)} />;
 }

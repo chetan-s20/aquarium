@@ -47,6 +47,7 @@ def post(api: str, key: str, sensor_id: str, value: float, at: datetime) -> None
 def main():
     ap = argparse.ArgumentParser(description="Fish activity from video (OpenCV)")
     ap.add_argument("--source", required=True, help="video file path, or camera index like 0")
+    ap.add_argument("--roi", help="water area in the frame as x,y,w,h pixels (default: whole frame)")
     ap.add_argument("--window", type=int, default=60, help="seconds per reported value")
     ap.add_argument("--start", help="ISO UTC time the video starts (files only; default: file's modified time)")
     ap.add_argument("--csv", type=Path, help="also append results to this CSV")
@@ -57,8 +58,9 @@ def main():
     if args.api and not args.tank:
         ap.error("--api needs --tank")
 
-    live = args.source.isdigit()
-    cap = cv2.VideoCapture(int(args.source) if live else args.source)
+    live = args.source.isdigit() or "://" in args.source  # camera index, or a stream from camera_stream.py
+    rx, ry, rw, rh = map(int, args.roi.split(",")) if args.roi else (0, 0, 0, 0)
+    cap = cv2.VideoCapture(int(args.source) if args.source.isdigit() else args.source)
     if not cap.isOpened():
         sys.exit(f"cannot open video source {args.source}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -88,7 +90,7 @@ def main():
         now = datetime.now(timezone.utc) if live else start + timedelta(seconds=frame_no / fps)
         elapsed = time.monotonic() - t0 if live else frame_no / fps
         frame_no += 1
-        motion, surface = meter.update(frame)
+        motion, surface = meter.update(frame[ry:ry + rh, rx:rx + rw] if args.roi else frame)
         if elapsed < WARMUP_SECONDS:
             continue
         window_start = window_start or now

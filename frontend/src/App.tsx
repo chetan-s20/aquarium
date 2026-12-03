@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { api, login, type Health, type Tank } from "./api";
 import { ExportPanel } from "./ExportPanel";
 import { FishPage } from "./FishPage";
+import { SensorsPage } from "./SensorsPage";
 import { TankPage } from "./TankPage";
 import { useRoute } from "./ui";
 
 type User = { name: string; role: string };
 
 export default function App() {
-  const route = useRoute(); // [] | ["tank", id] | ["fish", id] | ["download"]
+  const route = useRoute(); // [] | ["tank", id] | ["fish", id] | ["sensors"] | ["download"]
   const [health, setHealth] = useState<Health | null>(null);
   const [tanks, setTanks] = useState<Tank[]>([]);
   const [lastTankId, setLastTankId] = useState("");
@@ -96,6 +97,9 @@ export default function App() {
         </nav>
 
         <div className="top-actions">
+          <a className={page === "sensors" ? "btn on-nav" : "btn"} href="#/sensors" aria-current={page === "sensors" ? "page" : undefined}>
+            Sensors
+          </a>
           <a className={page === "download" ? "btn on-nav" : "btn"} href="#/download" aria-current={page === "download" ? "page" : undefined}>
             Download data
           </a>
@@ -148,6 +152,8 @@ export default function App() {
 
       {page === "fish" && route[1] ? (
         <FishPage key={route[1]} fishId={route[1]} onError={onError} />
+      ) : page === "sensors" ? (
+        <SensorsPage tanks={tanks} onError={onError} />
       ) : page === "download" ? (
         <div className="page">
           <ExportPanel tanks={tanks} />

@@ -39,6 +39,17 @@ export type Reading = {
   observed_at: string;
   quality_status: "valid" | "invalid" | "missing" | string;
   source: string;
+  raw_value: number | null; // probe volts for pH / turbidity until they are calibrated
+};
+
+export type SensorStatus = {
+  id: string;
+  tank_id: string;
+  device_id: string;
+  metric: string;
+  unit: string;
+  status: string;
+  latest: Reading | null;
 };
 
 export type Threshold = {

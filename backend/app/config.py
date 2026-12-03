@@ -10,7 +10,8 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_name: str = "FISHUT"
     database_url: str = "sqlite:///./aquarium.db"
-    simulation_mode: bool = True
+    # Real sensors are connected (Dec 2026); true brings back the demo tanks and the simulator.
+    simulation_mode: bool = False
     # Farm local time vs UTC (India = 5.5). Only used to put the simulated dawn at local dawn.
     farm_utc_offset_hours: float = 5.5
     device_api_key: str = "dev-device-key-change-me"

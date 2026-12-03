@@ -65,6 +65,23 @@ def test_tracker_can_post_positions_and_new_fish_appear(client):
     assert client.post("/tanks/tank-b/fish-positions", json=bad, headers=DEVICE).status_code == 422
 
 
+def test_reused_tracker_id_of_a_removed_fish_starts_a_new_fish(client):
+    # a tracker restart numbers its fish from 1 again; a removed fish must not absorb those positions
+    def pos(at):
+        return {"positions": [{"track_key": "cam-77", "observed_at": at, "x": 0.3, "y": 0.5}]}
+
+    assert client.post("/tanks/tank-b/fish-positions", json=pos("2026-01-02T10:00:00Z"), headers=DEVICE).json()["new_fish"] == 1
+    old = next(f for f in client.get("/tanks/tank-b/fish").json()["fish"] if f["track_key"] == "cam-77")
+    login(client)
+    client.patch(f"/fish/{old['id']}", json={"status": "removed"})
+    r = client.post("/tanks/tank-b/fish-positions", json=pos("2026-01-02T10:05:00Z"), headers=DEVICE).json()
+    assert r == {"stored": 1, "duplicates": 0, "new_fish": 1}
+    fish = client.get("/tanks/tank-b/fish").json()["fish"]
+    new = next(f for f in fish if f["track_key"] == "cam-77")
+    assert new["id"] != old["id"] and new["in_tank"]
+    assert next(f for f in fish if f["id"] == old["id"])["status"] == "removed"  # keeps its history
+
+
 def test_staff_can_rename_and_remove_a_fish(client):
     fid = _by_name(client.get("/tanks/tank-b/fish").json())["Fish 2"]["id"]
     client.cookies.clear()

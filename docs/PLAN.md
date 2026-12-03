@@ -1,8 +1,8 @@
 # FISHUT: project plan
 
-Status as of 28 Nov 2026: the software and the models are built and tested on simulated and public
-data; nothing is installed at the farm yet. What is done and what is left: §7 (roadmap) and §9
-(work log). This replaces `docs/phase1.md`.
+Status as of 3 Dec 2026: real sensors and a camera are connected on a test bench and simulation is
+off; there is no dissolved-oxygen probe yet. The go-live steps are in §10. What is done and what is
+left overall: §7 (roadmap) and §9 (work log). This replaces `docs/phase1.md`.
 
 ## 1. The problem
 
@@ -43,9 +43,9 @@ separate model flags possible disease from fish photos.
 | Temperature | °C | probe | Warmer water holds less oxygen; carp grow best at ~25–32 °C | outside 24–32 / outside 20–35 |
 | pH | pH | probe | Swings with algae photosynthesis; extremes stress fish | outside 6.5–8.5 / outside 6–9 |
 | Turbidity | NTU | probe | Plankton bloom or silt; affects light and oxygen production | above 50 / above 100 (**placeholder**) |
-| Ammonium (total ammonia) | mg/L | ion-selective probe | Waste from fish and feed; the toxic NH₃ share rises with pH and temperature | above 0.5 / above 1.0 (**placeholder**) |
 | Fish activity | % of frame moving | camera + OpenCV | Fish move less when stressed or sick | recorded, no alert yet |
 | Surface activity | % of motion in top 20% of frame | camera + OpenCV | Fish gasping at the surface is a classic low-oxygen sign | recorded, no alert yet |
+| Sensor box turning / shaking (added 3 Dec 2026) | deg/s, m/s² | MPU6050 on the ESP32 board | Shows the box was knocked, moved or is vibrating; size of the x/y/z vector, axes kept in `raw_payload` | recorded, no alert |
 
 The limits come from general warm-water pond guidance: Boyd (1982) as quoted in pond-culture
 literature, and ICAR pond-management guidance. They have **not** been validated for the farm's species
@@ -60,7 +60,7 @@ set limits from that (Phase 4).
 
 ```
  Pond probes ──► ESP32 gateway ──► MQTT broker ──► mqtt_bridge.py ──┐
- (DO, temp, pH, NTU, ammonium)     (Mosquitto, QoS 1)               │  POST /readings (X-Device-Key)
+ (DO, temp, pH, NTU)               (Mosquitto, QoS 1)               │  POST /readings (X-Device-Key)
                  or HTTPS POST /readings directly ──────────────────┤
                                                                     ▼
  Tank camera ──► PC running ml/track_fish.py ──────────────► FastAPI backend ──► PostgreSQL
@@ -226,8 +226,8 @@ the `media_assets` and `labels` tables, then fine-tune the CNN on them and check
 
 | Phase | Scope | Done when | Status (28 Nov 2026) |
 |---|---|---|---|
-| **1–2** | Data model, migrations, API, quality rules, alert lifecycle, simulator, CSV import, CSV export, dashboard, OpenCV activity meter, disease model, tests | `pytest` passes for backend and ml; the dashboard runs on simulated data | **Done.** Plus per-fish tracking, FISHUT dashboard for all screen sizes, ammonium metric |
-| **3: real sensors** | Choose and install probes (an optical DO probe is preferred for low upkeep; an ammonium probe), ESP32 gateway posting every 1–5 min, calibration records, offline buffering on the gateway, device-offline alert | One pond streams real data for 2 weeks; manual check readings agree within probe spec | **Software done:** device registry, calibrations table, device-offline alert, MQTT broker + bridge (tested with a fake ESP32, nothing lost while the API is down). **Left:** buy and install probes, ESP32 firmware, calibration, the 2-week run |
+| **1–2** | Data model, migrations, API, quality rules, alert lifecycle, simulator, CSV import, CSV export, dashboard, OpenCV activity meter, disease model, tests | `pytest` passes for backend and ml; the dashboard runs on simulated data | **Done.** Plus per-fish tracking, FISHUT dashboard for all screen sizes |
+| **3: real sensors** | Choose and install probes (an optical DO probe is preferred for low upkeep), ESP32 gateway posting every 1–5 min, calibration records, offline buffering on the gateway, device-offline alert | One pond streams real data for 2 weeks; manual check readings agree within probe spec | **Software done:** device registry, calibrations table, device-offline alert, MQTT broker + bridge (tested with a fake ESP32, nothing lost while the API is down), USB serial bridge. **3 Dec 2026:** ESP32 with temperature, pH, turbidity and MPU6050 streaming on a bench (§10). **Left:** a dissolved-oxygen probe, pH and turbidity calibration, the 2-week run |
 | **3b: notifications** | SMS / WhatsApp / phone call for critical DO, especially 02:00–07:00; escalation if nobody marks it seen | A test alert reaches the on-call phone in under 1 minute | **Left:** needs an SMS / call provider |
 | **4: behaviour + disease** | Camera on one tank; collect paired DO and behaviour data; derive data-driven activity limits; CNN disease model with farm photos | Activity limit validated against at least 5 real low-DO events; disease model recall ≥ 80% on farm photos | **Software done:** activity-limit derivation, CNN (92.8% on web photos), YOLO detector (IDF1 76% on lab video), photo check on the dashboard. **Left:** camera at the farm, the farm's labelled photos and video, validation against real low-DO events |
 | **5: prediction** | Forecast tonight's dawn DO from the afternoon trend, temperature and weather, so aerators can start early | Forecast error under 1 mg/L on held-out nights | **Built:** dawn forecast (persistence + anomaly) and a 3-hour early-warning model (92% of crash hours warned on USGS lake data). **Left:** validate both on the farm's nights, add weather |
@@ -269,7 +269,6 @@ the `media_assets` and `labels` tables, then fine-tune the CNN on them and check
 - Dataset description: [GTS listing](https://gts.ai/dataset-download/freshwater-fish-disease-aquaculture-in-south-asia/);
   [Indian Journal of Animal Research](https://arccjournals.com/journal/indian-journal-of-animal-research/bf-1946).
 - kagglehub adapters: [kagglehub README](https://raw.githubusercontent.com/Kaggle/kagglehub/main/README.md).
-- Ammonia toxicity (NH₃ share by pH and temperature): Emerson et al. (1975), *J. Fish. Res. Board Can.* 32: 2379–2383.
 - Every dataset used or rejected (USGS, 3D-ZeF20, Kaggle, Mendeley), with licences: [docs/DATASETS.md](DATASETS.md).
 - Fish behaviour and computer vision: [Fish tracking & behaviour survey (arXiv 2406.17800)](https://arxiv.org/html/2406.17800v1);
   [Hypoxia stress behaviour detection](https://chaoweifang.github.io/publication/aquaculture25real-time);
@@ -283,6 +282,7 @@ the `media_assets` and `labels` tables, then fine-tune the CNN on them and check
   touch-size controls and 16 px inputs (no iPhone zoom). Water tiles wrap for any number of metrics;
   the coloured status edges on alerts and findings were being overridden and now show again.
 - **Ammonium** metric (placeholder limits 0.5 / 1.0 mg/L), in the simulator, dashboard and advice.
+  Removed on 3 Dec 2026: there is no ammonia probe.
 - **PostgreSQL through `docker compose`.** The compose file pointed at a deleted Dockerfile; it now
   builds the full-stack image on PostgreSQL. Running it exposed a bug that meant PostgreSQL had never
   worked: the seed inserted rows before the rows they reference. Fixed; the backend tests run on
@@ -361,12 +361,12 @@ Tests now: 43 backend (on SQLite and PostgreSQL) and 15 ML pass; `npm run build`
 Everything left needs the farm's hardware, its data or a decision from the team.
 
 - **Phase 3 install: probes + gateway.**
-  - Choose and buy the probes (DO, temperature, pH, turbidity, ammonium) and the gateway.
+  - Choose and buy the probes (DO, temperature, pH, turbidity) and the gateway.
   - Write the ESP32 firmware: publish to MQTT `fishut/readings/<device>`, buffer while offline.
   - Register each device and sensor, then calibrate (pH buffers, DO) and record it in `calibrations`.
   - Stream one pond for 2 weeks and compare with manual test-kit readings.
 - **Confirm the alert limits** for the farm's species and life stages with the fisheries officer.
-  Every limit is provisional now; turbidity and ammonium are placeholders.
+  Every limit is provisional now; the turbidity limit is a placeholder.
 - **Phase 3b: SMS / phone-call notifications.** The treg catalog has no SMS-send or phone-call
   provider (`catalog_request`s filed: #3856 `sms.send`, #3855 `phone.call`). Needs the team to add
   a provider or use their own SMS bridge.
@@ -384,3 +384,100 @@ Everything left needs the farm's hardware, its data or a decision from the team.
   - Change every dev password and key.
   - Add per-device keys, and HTTPS and MQTT TLS.
   - Pass a security review.
+
+## 10. Going live with the connected hardware (3 Dec 2026)
+
+### What is connected (bench test)
+
+| Hardware | Where | Reaches FISHUT as | Checked on 3 Dec |
+|---|---|---|---|
+| ESP32 board (CH340 USB-serial, 115200 baud) | COM5 | `backend/scripts/serial_bridge.py` → `POST /readings`, tank `tank-1` | 3 averaged windows stored |
+| DS18B20 water temperature | board | `temperature` | 21.2 °C, valid |
+| pH probe | board | `ph`: volts only until calibrated | 0.155 V **in tank water** (raw 16–27 of 4095): no signal, see step 2 |
+| Turbidity probe | board | `turbidity`: volts only until calibrated | 1.657 V ± 0.007 in clear tank water: the 0 NTU point |
+| MPU6050 gyro + accelerometer | board | `gyro`, `acceleration` | 2.1 deg/s and 9.96 m/s² at rest |
+| 4 relays | board | not used | all OFF |
+| USB camera (8 MP) | camera index 1 (0 = laptop camera) | `ml/camera_stream.py` → dashboard live view, `ml/fish_activity.py`, `ml/track_fish.py` | 18–30 fps at 640×480; looks **down into the tank from above**, desk visible on the right |
+| Dissolved oxygen | — | not fitted: no sensor registered; the dashboard says "No data" | — |
+
+### Done on 3 Dec 2026
+
+- **Simulation off.** `SIMULATION_MODE` defaults to `false` (config, `.env.example`, docker compose).
+  The seed now registers `tank-1` and writes no demo data, so Docker's start command no longer tops
+  up simulated readings on every restart. The old demo database is kept as
+  `backend/aquarium.demo-2026-11-23.db`.
+- **`serial_bridge.py`.** Reads the board's text output, drops DS18B20 error values (−127, 85),
+  averages each minute, keeps pH and turbidity as volts until calibrated, and reopens the port if
+  the cable is pulled. Tests: `tests/test_serial_bridge.py` (4).
+- **Dashboard.** Sensor-box charts. A tile with nothing measured says "No data" (it said "No limit
+  set"). The water verdict said **"Water is healthy"** while oxygen was not measured at all; it now
+  says "No problems in the readings we have" and lists what is not measured.
+- **Fish tracker fix.** With more blobs on screen than `--max-fish`, it created fish beyond the limit
+  (93 fish from 5 allowed on the live camera). Extra blobs are now ignored. Test:
+  `test_tracker_ignores_extra_blobs_when_tank_is_full`.
+- **First real alert:** water at 21.2 °C is below the provisional 24 °C warning limit (carp guidance).
+- **Live camera on the dashboard.** Windows lets one program use a camera, so `ml/camera_stream.py`
+  owns it and serves MJPEG: the tank page shows it live (retrying every 10 s while it is off), and
+  both fish scripts read the stream URL as their `--source`. `fish_activity.py` gained `--roi`;
+  `track_fish.py` now times samples by the clock for live sources and posts each sample at once, so
+  fish appear within seconds (it waited for 500 positions, ~8 min). Test:
+  `test_camera_stream_serves_frames_opencv_can_read`.
+- **Everything running together** (README "Run it live"), checked with a dashboard screenshot. The
+  tracker found one pale, still animal on the gravel and split it into 3 blobs; with `--max-fish 1`
+  it is one fish (the 2 extra entries are marked removed).
+
+- **Sensor checks (later on 3 Dec).** A **Sensors** page (every sensor's newest reading, probe volts,
+  5-minute range, arriving or silent; updates every 3 s) and live tiles on the tank page (every 5 s,
+  showing volts for an uncalibrated probe). `GET /tanks/{id}/sensors` now returns each sensor's newest
+  reading, and readings carry `raw_value`. The 2D tank drawing is gone from the tank page.
+- **Empty-tank detection check.** There are no fish yet. With the camera fixed and nobody in view,
+  OpenCV found nothing moving (0 blobs in 194 frames). With the camera being moved and a person in
+  view, both detection modes saw "fish" in every frame. Background subtraction needs a fixed camera
+  and a view of the water only. The 3 false fish are marked removed.
+
+- **Fixes from the phone-video test.** (1) A tracker run numbers its fish from 1 again, and those
+  positions were stored on fish already marked removed, so new fish never appeared; a removed fish
+  now gives up its tracker id and the positions start a new fish (`test_reused_tracker_id_...`).
+  (2) When most of the view changes at once (camera moved, light switched), the tracker and the
+  activity meter now take the new view as background instead of reporting one giant "fish" or a
+  burst of activity for up to 80 s (`test_whole_view_changing_is_not_a_fish_or_activity`).
+  (3) `track_fish.py --preview-port 8082` shows the detections live, each fish circled.
+
+- **Next: fish vision.** Detection that knows fish (not just motion), species, tags, hiding and
+  anomalies, labelled on the live view: plan in [FISH_VISION_PLAN.md](FISH_VISION_PLAN.md).
+
+### What is left, in order
+
+1. **Camera: fix it in place, crop to the water, photograph the empty tank now.** The tank is empty, so
+   this is the moment for the `--background` photo (from the final camera position). It looked down from above. The fish
+   analysis assumes a side view (`y` 0 = surface, 1 = bottom), so "resting on the bottom", "at the
+   surface" and surface activity are meaningless from above; position, distance and activity still
+   work. Mount it looking through the front glass, redraw `--roi`, photograph the tank without fish
+   for `--background`, set `tank-1`'s visible `length_cm` / `depth_cm`, and set `--max-fish` to the
+   real count (1 is a guess from one visible animal).
+2. **Fix the pH probe's signal, then calibrate it.** In tank water it reads 0.155 V (raw 16–27 of
+   4095): the ESP32 sees almost nothing. pH boards usually give roughly 1.5–2.5 V in neutral water.
+   Check the probe's BNC plug on its board, the board's power (V+ and GND), and that its output pin
+   goes to the ADC pin the firmware reads. Once steady: probe in pH 7 buffer, note the volts in the bridge log; rinse,
+   pH 4 buffer, note the volts; restart the bridge with `--ph 7=<volts>,4=<volts>`. Check with a third
+   buffer or a test kit. Repeat monthly: probes drift (§8).
+3. **Calibrate turbidity.** The 0 NTU point is measured: 1.657 V in clear tank water (3 Dec). The
+   second point needs a known cloudiness, from a formazin standard or a handheld turbidity meter:
+   `--turbidity 0=1.657,<NTU>=<volts>`. A straight line through two
+   points; the probe's response is curved, so add points if a meter disagrees.
+4. **Confirm species and limits.** The temperature limits are for Indian carps (24–32 °C), so a 21 °C
+   bench tank alerts now. Set per-tank limits (`thresholds.tank_id`) once the species is known.
+5. **Keep it running.** The API, the serial bridge and the camera script must start with the PC
+   (Windows Task Scheduler, or Docker on a Linux box). The device-offline alert fires after 10 min of
+   silence from the board or the camera. Use PostgreSQL and `RETENTION_DAYS` for long runs.
+6. **Fit a dissolved-oxygen probe: the main measurement.** Have the board print
+   `Dissolved Oxygen: <mg/L>` (or volts, calibrated like pH), add the label to `FIELDS` in
+   `serial_bridge.py`, remove it from `NOT_FITTED` in `seed.py` and re-run the seed. Until then the
+   dawn forecast, the "Tonight" warning and the early-warning model have no input: **check oxygen by
+   hand, above all between 02:00 and 07:00.**
+7. **Record each calibration** in the `calibrations` table (date, method, who). There is no screen for
+   it yet. The volts are kept in `raw_value`, so old readings can be recomputed.
+8. **Relays.** If a relay drives the aerator, FISHUT could switch it on for a critical low-oxygen
+   alert. That needs the oxygen probe first, and a decision: automatic, or a person decides.
+9. Then the 2-week streaming run (Phase 3) and the rest of §9 "Left": SMS alerts and the security
+    work before anything faces a network.

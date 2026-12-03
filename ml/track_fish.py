@@ -25,6 +25,8 @@ import json
 import math
 import os
 import sys
+import threading
+import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -34,6 +36,9 @@ import cv2
 import numpy as np
 import supervision as sv
 from trackers import ByteTrackTracker
+
+sys.path.insert(0, str(Path(__file__).parent))
+from vision import SCENE_CHANGE  # noqa: E402
 
 
 def yolo_detector(weights: str, conf: float = 0.25):
@@ -75,10 +80,13 @@ class FishTracker:
             _, mask = cv2.threshold(diff, 30, 255, cv2.THRESH_BINARY)
         else:
             mask = self.mog.apply(blur, learningRate=0.0005)
+            if cv2.countNonZero(mask) > SCENE_CHANGE * mask.size:
+                self.mog.apply(blur, learningRate=1.0)  # camera moved or light changed: start again from this view
+                return np.zeros_like(mask)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self.kernel)
         return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self.kernel)
 
-    def _fish_for(self, tid: int, x: float, y: float) -> str:
+    def _fish_for(self, tid: int, x: float, y: float) -> str | None:
         if tid in self.track_to_fish:
             return self.track_to_fish[tid]
         active = set(self.track_to_fish.values())
@@ -89,6 +97,8 @@ class FishTracker:
         if best is not None and (len(self.last) >= self.max_fish or
                                  math.hypot(self.last[best]["x"] - x, self.last[best]["y"] - y) <= self.relink_distance):
             key = best
+        elif len(self.last) >= self.max_fish:
+            return None  # every fish is already placed: an extra blob (reflection, split fish), not a new fish
         else:
             key = str(len(self.last) + 1)
         for old_tid, k in list(self.track_to_fish.items()):  # a fish has one live track at a time
@@ -121,6 +131,8 @@ class FishTracker:
                 continue
             cx, cy = (x1 + x2) / 2 / w, (y1 + y2) / 2 / h
             key = self._fish_for(int(tid), cx, cy)
+            if key is None:
+                continue
             roi = (slice(int(y1), int(y2) + 1), slice(int(x1), int(x2) + 1))
             b, g, r = cv2.mean(frame[roi], mask=None if mask is None else mask[roi])[:3]
             info = {"x": round(float(cx), 4), "y": round(float(cy), 4), "size": round(float(max(x2 - x1, y2 - y1) / w), 4),
@@ -157,13 +169,26 @@ def main():
     ap.add_argument("--csv", type=Path, help="also write positions here")
     ap.add_argument("--api", help="backend URL, e.g. http://127.0.0.1:8000")
     ap.add_argument("--device-key", default=os.environ.get("DEVICE_API_KEY", "dev-device-key-change-me"))
+    ap.add_argument("--preview-port", type=int, help="serve the frames with every detected fish circled, to check detection (e.g. 8082)")
     args = ap.parse_args()
 
-    live = args.source.isdigit()
-    cap = cv2.VideoCapture(int(args.source) if live else args.source)
+    preview = None
+    if args.preview_port:
+        from http.server import ThreadingHTTPServer
+
+        from camera_stream import Latest, make_handler
+        preview = Latest()
+        server = ThreadingHTTPServer(("127.0.0.1", args.preview_port), make_handler(preview, f"/{args.tank}.mjpg"))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        print(f"detections: http://127.0.0.1:{args.preview_port}/{args.tank}.mjpg", flush=True)
+
+    live = args.source.isdigit() or "://" in args.source  # camera index, or a stream from camera_stream.py
+    cap = cv2.VideoCapture(int(args.source) if args.source.isdigit() else args.source)
     if not cap.isOpened():
         sys.exit(f"cannot open video source {args.source}")
-    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    if not 1 <= fps <= 120:  # cameras and streams can report -1 or nonsense
+        fps = 25.0
     if live:
         start = datetime.now(timezone.utc)
     elif args.start:
@@ -192,6 +217,7 @@ def main():
     batch: list[dict] = []
     next_sample = 0.0
     frame_no = 0
+    t0 = time.monotonic()
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -199,10 +225,17 @@ def main():
         frame = crop(frame)
         if background is not None and frame.shape != background.shape:
             sys.exit("background photo must be the same size as the video frames (after --roi)")
-        seconds = frame_no / fps
+        seconds = time.monotonic() - t0 if live else frame_no / fps
         now = datetime.now(timezone.utc) if live else start + timedelta(seconds=seconds)
         frame_no += 1
         seen = tracker.update(frame)
+        if preview:  # what the detector sees (after --roi), each fish circled with its number
+            shown = frame.copy()
+            for key, p in seen.items():
+                c = (int(p["x"] * shown.shape[1]), int(p["y"] * shown.shape[0]))
+                cv2.circle(shown, c, max(10, int(p["size"] * shown.shape[1] / 2)), (0, 255, 255), 2)
+                cv2.putText(shown, key, (c[0] + 8, c[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            preview.put(cv2.imencode(".jpg", shown)[1].tobytes())
         if seconds < next_sample:
             continue
         next_sample += args.sample_every
@@ -212,7 +245,7 @@ def main():
             batch.append(row)
             if writer:
                 writer.writerow([row["observed_at"], key, p["x"], p["y"], p["size"], p["color"]])
-        if args.api and len(batch) >= 500:
+        if args.api and batch and (live or len(batch) >= 500):  # live: the dashboard shows fish within seconds
             post(args.api, args.device_key, args.tank, batch)
             batch = []
     if args.api and batch:

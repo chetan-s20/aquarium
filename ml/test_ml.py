@@ -86,6 +86,19 @@ def test_tracker_never_invents_more_fish_than_tank_holds():
     assert len(t.last) == 3
 
 
+def test_tracker_ignores_extra_blobs_when_tank_is_full():
+    # 5 blobs (reflections, a fish split in two) in a tank of 3 fish: still 3 fish, never fish 4, 5, ...
+    from track_fish import FishTracker
+    bg = np.zeros((120, 160, 3), np.uint8)
+    t = FishTracker(fps=10, max_fish=3, background=bg)
+    for i in range(30):
+        f = bg.copy()
+        for k in range(5):
+            cv2.circle(f, (15 + 30 * k + i % 3, 60), 8, (220, 220, 220), -1)
+        assert len(t.update(f)) <= 3
+    assert len(t.last) == 3
+
+
 def test_resting_fish_stays_visible_with_background_photo():
     from track_fish import FishTracker
     bg = np.full((120, 160, 3), 50, np.uint8)
@@ -203,3 +216,62 @@ def test_alarm_threshold_balances_missed_crashes_and_false_alarms():
     y = np.array([0, 0, 0, 1, 1])
     assert best_threshold(y, np.array([0.1, 0.2, 0.3, 0.8, 0.9])) == 0.8  # separates perfectly
     assert best_threshold(np.zeros(3, int), np.array([0.1, 0.2, 0.3])) == 0.5  # no crash to tune on
+
+
+def test_camera_stream_serves_frames_opencv_can_read():
+    # the fish scripts read the shared camera through this stream, so OpenCV must be able to open it
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+
+    import pytest
+    from camera_stream import Latest, make_handler
+
+    assert Latest().after(0, timeout=0.05) is None  # no camera frames yet: viewers get 503, not a hang
+    latest = Latest()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(latest, "/tank-1.mjpg"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stop = threading.Event()
+    frame = np.zeros((48, 64, 3), np.uint8)
+    frame[:, :32] = 255
+    jpeg = cv2.imencode(".jpg", frame)[1].tobytes()
+
+    def feed():
+        while not stop.is_set():
+            latest.put(jpeg)
+            time.sleep(0.02)
+
+    threading.Thread(target=feed, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}/tank-1.mjpg"
+    try:
+        cap = cv2.VideoCapture(url)
+        ok, got = cap.read()
+        cap.release()
+        assert ok and got.shape == (48, 64, 3)
+        assert got[:, :24].mean() > 200 and got[:, 40:].mean() < 50
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(url.replace("tank-1", "tank-2"), timeout=5)  # only this tank's stream
+    finally:
+        stop.set()
+        server.shutdown()
+
+
+def test_whole_view_changing_is_not_a_fish_or_activity():
+    # camera bumped or a light switched on: take the new view as background, don't report one giant "fish"
+    from track_fish import FishTracker
+    dark = np.full((120, 160, 3), 40, np.uint8)
+    bright = np.full((120, 160, 3), 200, np.uint8)
+    t, meter = FishTracker(fps=10, max_fish=3), ActivityMeter()
+    for _ in range(30):
+        t.update(dark)
+        meter.update(dark)
+    for _ in range(10):
+        assert t.update(bright) == {}
+        assert meter.update(bright)[0] == 0.0
+    for i in range(15):  # a fish swimming in the new view is still found
+        f = bright.copy()
+        cv2.circle(f, (20 + 6 * i, 60), 8, (0, 0, 0), -1)
+        seen, (motion, _) = t.update(f), meter.update(f)
+    assert len(seen) == 1 and 0 < motion < 10

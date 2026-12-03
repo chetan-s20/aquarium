@@ -18,7 +18,7 @@ services:
     build: . # full-stack image: API + built dashboard
     environment:
       DATABASE_URL: postgresql+psycopg://aquarium:aquarium@db:5432/aquarium
-      SIMULATION_MODE: "true"
+      SIMULATION_MODE: ${SIMULATION_MODE:-false} # true = demo tanks and simulated data
       DEVICE_API_KEY: ${DEVICE_API_KEY:-dev-device-key-change-me} # the MQTT bridge posts with this key
       DISEASE_URL: http://disease:8100 # photo checker; only up with --profile ml
     ports:

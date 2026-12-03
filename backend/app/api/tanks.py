@@ -5,8 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import require_user
 from app.db import get_db
-from app.models import Sensor, Tank, Threshold, User
-from app.schemas import SensorRead, TankCreate, TankRead, ThresholdRead
+from app.models import Reading, Sensor, Tank, Threshold, User
+from app.schemas import SensorStatus, TankCreate, TankRead, ThresholdRead
 from app.services.audit import audit
 from app.services.forecast import dawn_do_forecast, next_dawn
 
@@ -41,10 +41,14 @@ def get_tank(tank_id: str, db: Session = Depends(get_db)):
     return _tank(db, tank_id)
 
 
-@router.get("/{tank_id}/sensors", response_model=list[SensorRead])
+@router.get("/{tank_id}/sensors", response_model=list[SensorStatus])
 def list_sensors(tank_id: str, db: Session = Depends(get_db)):
+    """Every sensor with its newest reading, raw volts included: the live sensor check polls this."""
     _tank(db, tank_id)
-    return db.query(Sensor).filter(Sensor.tank_id == tank_id).order_by(Sensor.metric).all()
+    sensors = db.query(Sensor).filter(Sensor.tank_id == tank_id).order_by(Sensor.metric).all()
+    for s in sensors:
+        s.latest = db.query(Reading).filter(Reading.sensor_id == s.id).order_by(Reading.observed_at.desc()).first()
+    return sensors
 
 
 @router.get("/{tank_id}/thresholds", response_model=list[ThresholdRead])
