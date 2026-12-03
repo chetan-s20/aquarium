@@ -81,17 +81,27 @@ Install-Tool "Node.js 20+" "OpenJS.NodeJS.LTS" { Test-Node }
 
 # Packages: only on the first run, or when a requirements file changes (the stamp is gitignored)
 $lists = "$root\backend\requirements.txt", "$root\ml\requirements.txt", "$root\frontend\package-lock.json"
-$want = ($lists | ForEach-Object { (Get-FileHash $_).Hash }) -join ","
+# ...and per Python: a venv and the system Python each need their own packages
+$want = (($lists | ForEach-Object { (Get-FileHash $_).Hash }) -join ",") + "|" + (Invoke-Quiet { python -c "import sys; print(sys.executable)" })
 $stamp = "$root\.deps-stamp"
 $have = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { "" }
 if ($want -ne $have -or -not (Test-Path "$root\frontend\node_modules")) {
     Write-Host "Installing packages (first run, or the requirements changed)"
     Invoke-Quiet { python -c "import torch" } | Out-Null
     if ($LASTEXITCODE) {
-        # pip's default PyTorch is CPU-only: take the CUDA build when there is an NVIDIA card
-        $index = if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { "cu121" } else { "cpu" }
-        python -m pip install torch torchvision --index-url "https://download.pytorch.org/whl/$index"
+        # pip's default PyTorch is CPU-only: take a CUDA build when there is an NVIDIA card. Not every
+        # CUDA index has every Python (cu121 has no 3.13), so take the first that has this one;
+        # cu128 also covers RTX 50-series cards.
+        $indexes = if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { "cu128", "cu126", "cpu" } else { "cpu" }
+        foreach ($index in $indexes) {
+            python -m pip install torch torchvision --index-url "https://download.pytorch.org/whl/$index"
+            if (-not $LASTEXITCODE) { break }
+            Write-Warning "no PyTorch build for this Python on $index; trying the next"
+        }
         if ($LASTEXITCODE) { throw "installing PyTorch failed" }
+        if ($index -ne "cpu" -and (Invoke-Quiet { python -c "import torch; print(torch.cuda.is_available())" }) -ne "True") {
+            Write-Warning "PyTorch is installed but cannot use the GPU: update the NVIDIA driver (models then run on the CPU, slower)"
+        }
     }
     python -m pip install -r "$root\backend\requirements.txt" -r "$root\ml\requirements.txt"
     if ($LASTEXITCODE) { throw "installing the Python packages failed (close FISHUT windows that use them and run again)" }
