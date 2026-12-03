@@ -114,7 +114,7 @@ if ($want -ne $have -or -not (Test-Path "$root\frontend\node_modules")) {
 }
 
 if ($Port -eq "auto") {
-    $boards = Find-Board
+    $boards = @(Find-Board)  # @(): one board would otherwise come back as a string, and [0] gives "C" of "COM5"
     if ($boards.Count -eq 1) { $Port = $boards[0]; Write-Host "ESP32 board found on $Port" }
     elseif ($boards.Count -eq 0) { Write-Warning "No ESP32 board found: plug it in, or pass -Port COMx. Starting without it."; $Port = "" }
     else { throw "Several USB-serial boards found ($($boards -join ', ')): pass the ESP32's with -Port COMx" }
