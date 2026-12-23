@@ -60,8 +60,9 @@ export default function App() {
       setLoginPassword("");
       setError(null);
       if (REQUIRE_LOGIN) await loadTanks();
-    } catch {
-      setLoginError("Wrong name or password.");
+    } catch (e) {
+      const message = (e as Error).message;
+      setLoginError(message.startsWith("401:") ? "Wrong name or password." : `Login unavailable. ${message}`);
     }
   }
 
