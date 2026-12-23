@@ -138,9 +138,10 @@ def main() -> None:
                         log.info(", ".join(f"{r['sensor_id'].removeprefix(args.tank + '-')} "
                                            f"{r.get('value', r.get('raw_value'))}" for r in readings))
                         handle(json.dumps(readings).encode(), lambda r: post_reading(api, key, r))
-                        report_lines(window.lines())
                     else:
                         log.warning("no data from the board in the last %s s", args.every)
+                    if window.lines():
+                        report_lines(window.lines())
                     window, end = Window(), time.monotonic() + args.every
         except serial.SerialException as e:
             log.error("serial port problem (%s); retrying in 5 s", e)

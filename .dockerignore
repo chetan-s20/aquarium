@@ -1,0 +1,13 @@
+.git
+data
+.env
+**/.env
+**/*.db
+**/*.sqlite
+**/__pycache__
+**/.pytest_cache
+**/.venv
+**/node_modules
+**/dist
+firmware/.pio
+ml/models

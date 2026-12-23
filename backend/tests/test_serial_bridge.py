@@ -37,6 +37,18 @@ BOOT = "rst:0x1 (POWERON_RESET),boot:0x17 (SPI_FAST_FLASH_BOOT)\nload:0x3fff0030
 MAPPING = {"Water Temperature": "tank-1-temperature", "pH Voltage": "tank-1-ph", "Turbidity Voltage": "tank-1-turbidity"}
 
 
+def test_dissolved_oxygen_voltage_remains_raw_until_calibrated():
+    window = Window()
+    window.add("DO Raw: 1450")
+    window.add("DO Voltage: 1.1250 V")
+    window.add("DO mg/L: Pending sensor calibration")
+    readings = window.readings("tank-1", "2026-12-03T00:00:00+00:00",
+                               {"DO Voltage": "tank-1-dissolved_oxygen"})
+    assert readings == [{"sensor_id": "tank-1-dissolved_oxygen",
+                         "observed_at": "2026-12-03T00:00:00+00:00",
+                         "raw_value": 1.125}]
+
+
 def feed(*blocks: str) -> Window:
     w = Window()
     for b in blocks:
@@ -80,9 +92,9 @@ def test_real_tank_takes_the_boards_readings(client, monkeypatch):
     sensors = client.get("/tanks/tank-1/sensors").json()
     metrics = {s["metric"] for s in sensors}
     assert {"temperature", "ph", "turbidity", "gyro", "acceleration", "fish_activity"} <= metrics
-    assert "dissolved_oxygen" not in metrics  # not fitted yet
+    assert "dissolved_oxygen" in metrics
     mapping = {s["source_label"]: s["id"] for s in sensors if s["source_label"]}  # what the bridge reads
-    assert mapping == MAPPING
+    assert mapping == {**MAPPING, "DO Voltage": "tank-1-dissolved_oxygen"}
 
     at = datetime.now(timezone.utc).isoformat()
     for reading in feed(BLOCK.format(t=21.1, ph=0.2)).readings("tank-1", at, mapping):

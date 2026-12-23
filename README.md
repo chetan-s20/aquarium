@@ -8,18 +8,17 @@ its tankmates (a sign it may be unwell). Analysts can download all water reading
 The full problem statement, design, research and roadmap are in **[docs/PLAN.md](docs/PLAN.md)**; every
 dataset used for training and testing (source, licence, split, known problems) is in **[docs/DATASETS.md](docs/DATASETS.md)**.
 
-## Status (3 Dec 2026)
+## Status (December 2026)
 
-**Real sensors are connected on a test bench, and simulation is off.** An ESP32 board on USB sends
-water temperature, pH and turbidity probe voltages, and gyro/accelerometer readings through
+**The sensor node has been tested on the bench, and simulation defaults to off.** An ESP32 board on USB sends
+water temperature, pH, oxygen and turbidity probe voltages, and gyro/accelerometer readings through
 `backend/scripts/serial_bridge.py`; a USB camera is shared by the live view and the fish scripts.
 The dashboard's **Sensors** page shows every sensor live. Start everything with `.\run.ps1`.
 
-- Working: temperature, turbidity (volts, awaiting calibration), gyro and accelerometer, camera.
-- The pH probe gives almost no signal (about 0.15 V in water): check its wiring before calibrating.
-- There is **no dissolved-oxygen probe yet**, and no ammonia probe is planned. The tank is empty.
-- Next: fish vision for rohu and catla (labels on the live view, species, on-screen tags, hiding,
-  anomalies): [docs/FISH_VISION_PLAN.md](docs/FISH_VISION_PLAN.md). Go-live steps:
+- Previously verified: temperature, turbidity and dissolved oxygen voltage, MPU6500 gyro and accelerometer, camera.
+- The pH channel previously saturated or gave an implausible signal; check wiring and calibrate.
+- The tank has three grey fish and one orange fish, with a fixed overhead camera.
+- Next: verify persistent identities, probe calibration and species with the physical tank. Go-live steps:
   [docs/PLAN.md §10](docs/PLAN.md#10-going-live-with-the-connected-hardware-3-dec-2026).
 
 - Software: readings API with quality checks and alerts, MQTT for ESP32 gateways, PostgreSQL,
@@ -37,9 +36,8 @@ The dashboard's **Sensors** page shows every sensor live. Start everything with 
   The numbers come from web photos, lab zebrafish and a US lake, not this farm.
 
 **Left (needs the farm or the team):**
-- Fit a dissolved-oxygen probe, fix the pH probe's signal, calibrate pH and turbidity, mount the camera
-  (side view).
-- SMS / phone alerts.
+- Check the pH channel and calibrate oxygen, pH and turbidity with reference measurements.
+- Configure and test an SMS / phone provider through the critical-alert webhook.
 - Retrain the models on the farm's own labelled photos, video and sensor data.
 - Confirm the alert limits per species.
 - HTTPS / TLS and a security review.
@@ -90,7 +88,11 @@ Parts already running are skipped; close a window to stop that part. Options:
 | `-Camera` | `1` | USB tank camera (0 is usually the laptop's own camera) |
 | `-Tank` | `tank-1` | Tank id in the dashboard |
 | `-Every` | `5` | Seconds per stored board reading: 5 while checking and calibrating, 60 after |
-| `-Fish`, `-MaxFish` | off, 6 | Also run fish activity and the fish tracker (once fish are in the tank) |
+| `-Fish`, `-MaxFish` | off, 4 | Run activity and fish detection. Four is a ceiling, never a target. |
+| `-Overhead` | off | Use the fixed overhead tracker; preview only until a background calibration is present. |
+| `-DashboardOnly` | off | Start API and dashboard without hardware. |
+| `-Water` | `0.02,0.04,0.90,0.84` | Left, top, right and bottom fractions in the raw front-glass camera view. Adjust after moving the camera. |
+| `-Upright` | off | Use if the USB camera is mounted right side up. |
 
 Close the Windows Camera app first: only one program can use a camera. If PowerShell blocks
 scripts on a PC: `powershell -ExecutionPolicy Bypass -File run.ps1`.
@@ -163,6 +165,33 @@ If you have an older `aquarium.db` (Phase 1 TDS sensors, or the `pond-a` / `nurs
 rename it before running `alembic upgrade head` and the seed.
 
 ## Tracking individual fish
+
+For the fixed four-fish overhead tank, use `run.ps1 -Fish -Overhead`. To calibrate the background
+from a steady recording of the installed camera, run `python ml/top_calibration.py path/to/recording.mp4`.
+The resulting `ml/models/top_background.npz` remains local. A small learned appearance baseline
+is included in `ml/assets/top_appearance.npz`. The tracker uses body shape, colour, appearance and
+motion continuity to reject bubbles, glare and shadows and match visible fish.
+The annotated local preview is at `http://127.0.0.1:8082/tank-1.mjpg`.
+The water boundary assumes a fixed camera. Fish hidden by glare or other fish can be missed,
+and a mirror image inside the boundary may still be counted. The activity meter measures motion separately.
+
+For the Fedora Quick Tunnel setup, run `node sensor-node.mjs` from the Windows project root
+instead of starting the local backend. This uses the existing Python and frontend dependencies.
+The relay reads `relay.pem` and `relay.json` from the private directory specified by `FISHUT_CONFIG`
+(default `data/camera_check`). The JSON contains the tunnel hostname and a base64 RSA-OAEP SHA256
+sealed JSON payload with `token` and `device`. Replace it when the tunnel changes.
+Use `http://127.0.0.1:5173` for the local dashboard. Video stays local.
+Set `FISHUT_PORT` to the ESP32 COM port to start the serial bridge as well.
+
+Use `node sensor-node.mjs --dashboard-only` without hardware. Set `FISHUT_CAMERA` to change the
+USB camera index. The node retries failed workers and tunnel connections. It skips position uploads
+until the overhead background calibration exists. Track 4 is reserved for orange and the other
+three slots are for grey fish. Hidden positions are withheld; grey IDs can still change after a
+long overlap or restart. The fish dashboard uses tank width for overhead positions and suppresses
+depth-dependent metrics. Older generic camera records retain their original side-view interpretation.
+Enter actual tank dimensions and operator-confirmed species in the dashboard.
+
+The following commands describe the original motion-based mode.
 
 The tank camera watches the tank from the side. `ml/track_fish.py` finds every fish with OpenCV, follows
 it from frame to frame with ByteTrack (Roboflow `trackers` library), keeps one id per fish through short
@@ -300,8 +329,8 @@ three most likely conditions.
 ## Tests
 
 ```powershell
-cd backend; python -m pytest -q     # 48 tests: API, alerts, forecast, MQTT + serial bridges, photo check, fish behaviour + health
-cd ..; python -m pytest -q ml       # 18 tests: tracker, activity meter, camera stream, data splits, YOLO labels, early-warning labels
+cd backend; python -m pytest -q     # API, alerts, forecast, bridges, photo check, fish behaviour + health
+cd ..; python -m pytest -q ml       # tracker, activity meter, camera stream, data splits and model labels
 cd frontend; npm run build          # type-check and build
 
 # Score the fish tracker on real zebrafish with hand-labelled identities (3D-ZeF20, front camera).
@@ -325,6 +354,11 @@ The ML tests also run in the Docker image:
 | `CORS_ORIGINS` | localhost:5173 | Comma-separated dashboard origins |
 | `MQTT_USER` / `MQTT_PASSWORD` | `fishut` / dev value | Broker login for devices and the bridge (docker compose) |
 | `DISEASE_URL` | empty (off) | Photo checker service (`ml/disease_service.py`); compose sets it |
+| `APP_ENV` | development | Production requires strong keys/passwords and disables simulation |
+| `ALERT_WEBHOOK_URL` | empty | Critical-alert delivery via `docker compose --profile notifications up` |
+| `ALERT_WEBHOOK_TOKEN` | empty | Optional bearer token for the delivery provider |
+| `ALERT_ESCALATION_MINUTES` | 5 | Time before one escalation for an unacknowledged critical alert |
+| `POSTGRES_PASSWORD` | aquarium | Compose database password; use a URL-safe value or set `FISHUT_DATABASE_URL` explicitly |
 
 The frontend reads `VITE_API_BASE` and calls the API with the operator's session cookie, set on
 login (the seeded `operator` account, password from `OPERATOR_PASSWORD`). Anyone can view the
@@ -344,6 +378,7 @@ demo data. Devices keep using `X-Device-Key`.
 - Licences: YOLO (Ultralytics) is AGPL-3.0, and 3D-ZeF20 is non-commercial. A closed commercial
   product would need a different detector, or a licence, and the farm's own training video.
 - The dev passwords and keys (`.env.example`, MQTT) must be changed before anything faces a network.
-  The API and MQTT do not use TLS yet.
+  Use HTTPS at the reverse proxy and a trusted network or TLS-enabled broker for MQTT. Production
+  cookies require HTTPS. Configure and test the notification provider before relying on delivery.
 - Run the backend tests on PostgreSQL with `TEST_DATABASE_URL=postgresql+psycopg://...` pointing at an
   empty database; SQLite does not enforce foreign keys, so it misses insert-order bugs.

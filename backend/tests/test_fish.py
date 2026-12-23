@@ -99,3 +99,25 @@ def test_fish_positions_export(client):
     assert len(rows) > 10000
     assert {"fish_name", "x_cm", "depth_cm", "length_cm"} <= set(rows[0])
     assert rows[0]["tank_name"] == "Tank A" and rows[0]["observed_at"].endswith("Z")
+
+
+def test_overhead_report_uses_width_and_omits_depth_flags(client):
+    login(client)
+    assert client.patch("/tanks/tank-b/dimensions", json={"length_cm": 100, "width_cm": 30, "depth_cm": 60}).status_code == 200
+    start = datetime(2026, 1, 5, 8, tzinfo=timezone.utc)
+    batch = {"positions": [{"track_key": "overhead-test", "observed_at": (start + timedelta(seconds=5*i)).isoformat(),
+                           "x": .5, "y": .05 if i % 2 else .95, "camera_view": "overhead"}
+                          for i in range(25)]}
+    assert client.post("/tanks/tank-b/fish-positions", json=batch, headers=DEVICE).status_code == 201
+    report = client.get("/tanks/tank-b/fish", params={"day": "2026-01-05"}).json()
+    f = next(f for f in report["fish"] if f["track_key"] == "overhead-test")
+    assert report["camera_view"] == "overhead" and report["tank_view_height_cm"] == 30
+    assert f["surface_pct"] is None and f["bottom_pct"] is None
+    assert abs(f["distance_m"] - 6.5) < .1
+    assert not any("surface" in x["text"] or "bottom" in x["text"] for x in f["flags"])
+    assert client.patch(f"/fish/{f['id']}", json={"species": "Rohu"}).status_code == 200
+    detail = client.get(f"/fish/{f['id']}", params={"day": "2026-01-05"}).json()
+    assert detail["fish"]["species"] == "Rohu"
+    csv_data = client.get("/export/fish-positions.csv", params={"fish_id": f["id"]}).text
+    row = next(csv.DictReader(io.StringIO(csv_data)))
+    assert row["camera_view"] == "overhead" and row["depth_cm"] == "" and row["width_position_cm"]

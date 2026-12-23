@@ -26,6 +26,7 @@ export type Tank = {
   volume_liters: number | null;
   location: string | null;
   length_cm: number | null;
+  width_cm: number | null;
   depth_cm: number | null;
 };
 
@@ -98,6 +99,7 @@ export type FishRow = {
   name: string;
   color_hex: string | null;
   notes: string | null;
+  species?: string | null;
   in_tank: boolean;
   status: FishStatus;
   flags: FishFlag[];
@@ -111,8 +113,8 @@ export type FishRow = {
   distance_m: number;
   active_pct: number;
   avg_speed_cm_s: number;
-  surface_pct: number;
-  bottom_pct: number;
+  surface_pct: number | null;
+  bottom_pct: number | null;
   neighbour_cm: number | null;
   size_cm: number | null;
   favourite_area: string;
@@ -125,6 +127,9 @@ export type FishReport = {
   day: string;
   tank_length_cm: number;
   tank_depth_cm: number;
+  camera_view?: "side" | "overhead";
+  tank_view_height_cm?: number;
+  dimensions_estimated?: boolean;
   group: FishGroup;
   fish: FishRow[];
 };

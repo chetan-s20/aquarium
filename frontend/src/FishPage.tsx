@@ -24,6 +24,7 @@ export function FishPage({ fishId, onError }: { fishId: string; onError: (e: str
   const [playing, setPlaying] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState("");
+  const [species, setSpecies] = useState("");
   const [notes, setNotes] = useState("");
   const [saved, setSaved] = useState("");
   const [photoCheck, setPhotoCheck] = useState<PhotoCheck | null>(null);
@@ -49,6 +50,7 @@ export function FishPage({ fishId, onError }: { fishId: string; onError: (e: str
       const d = await api<FishDetail>(`/fish/${fishId}?day=${day}`);
       setData(d);
       setName(d.fish.name);
+      setSpecies(d.fish.species ?? "");
       setNotes(d.fish.notes ?? "");
       setAt(Math.max(0, d.fish.path.length - 1));
       onError(null);
@@ -107,21 +109,25 @@ export function FishPage({ fishId, onError }: { fishId: string; onError: (e: str
         <FishIcon color={f.color_hex} size={96} />
         <div className="fish-hero-body">
           {editing ? (
-            <form className="rename" onSubmit={(e) => { e.preventDefault(); save({ name }, "Name saved"); }}>
+            <form className="rename" onSubmit={(e) => { e.preventDefault(); save({ name, species }, "Fish details saved"); }}>
               <label className="field">
                 Name
                 <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} autoFocus />
               </label>
-              <button className="btn primary small" type="submit">Save name</button>
+              <label className="field">Species (operator confirmed)
+                <input value={species} onChange={(e) => setSpecies(e.target.value)} maxLength={120} placeholder="Unknown" />
+              </label>
+              <button className="btn primary small" type="submit">Save details</button>
               <button className="btn small" type="button" onClick={() => { setEditing(false); setName(f.name); }}>Cancel</button>
             </form>
           ) : (
             <div className="row">
               <h1 id="fish-name" className="fish-title">{f.name}</h1>
-              <button className="link" onClick={() => setEditing(true)}>Rename</button>
+              <button className="link" onClick={() => setEditing(true)}>Edit details</button>
             </div>
           )}
           <FishStatusMark status={f.status} />
+          <p className="muted">Species {f.species || "unknown"}</p>
           <p className="fish-summary">{f.summary}</p>
           {saved && <p className="saved" role="status">{saved}</p>}
         </div>
@@ -183,7 +189,9 @@ export function FishPage({ fishId, onError }: { fishId: string; onError: (e: str
               <button className={view === "heat" ? "on" : ""} aria-pressed={view === "heat"} onClick={() => setView("heat")}>Favourite spots</button>
             </div>
           </div>
-          <TankScene label={`${f.name}'s movements`} ratio={data.tank_length_cm / data.tank_depth_cm}>
+          {data.camera_view === "overhead" && <p className="muted">Overhead view. Depth cannot be measured from this camera.</p>}
+          {data.dimensions_estimated && <p className="muted">Distances use estimated tank dimensions.</p>}
+          <TankScene label={`${f.name}'s movements`} ratio={data.tank_length_cm / (data.tank_view_height_cm ?? data.tank_depth_cm)} overhead={data.camera_view === "overhead"}>
             {view === "heat" ? (
               <div className="heat" aria-hidden="true">
                 {f.heatmap.flatMap((row, r) =>
@@ -248,12 +256,12 @@ export function FishPage({ fishId, onError }: { fishId: string; onError: (e: str
           </div>
           <div>
             <dt>At the surface</dt>
-            <dd>{f.surface_pct.toFixed(0)}%</dd>
+            <dd>{f.surface_pct == null ? "—" : `${f.surface_pct.toFixed(0)}%`}</dd>
             <small>Others: {g.surface_pct?.toFixed(0) ?? "—"}%</small>
           </div>
           <div>
             <dt>On the bottom</dt>
-            <dd>{f.bottom_pct.toFixed(0)}%</dd>
+            <dd>{f.bottom_pct == null ? "—" : `${f.bottom_pct.toFixed(0)}%`}</dd>
             <small>Others: {g.bottom_pct?.toFixed(0) ?? "—"}%</small>
           </div>
           <div>

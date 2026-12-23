@@ -9,6 +9,59 @@ sys.path.insert(0, str(Path(__file__).parent))
 from vision import ActivityMeter, image_features  # noqa: E402
 
 
+def test_aquarium_rejects_outside_bubbles_glare_and_duplicates():
+    from aquarium_detector import select_fish
+    boxes = [[.25, .4, .2, .1], [.25, .4, .2, .1], [.03, .4, .1, .1],
+             [.5, .4, .2, .1], [.6, .5, .01, .01], [.5, .5, .9, .9]]
+    water = (.1, .05, .9, .95)
+    result, scores = select_fish(boxes, [.8, .7, .9, .6, .8, .8],
+                                 [0, 0, 0, .8, 0, 0], (100, 200), water, True)
+    np.testing.assert_allclose(result, [[130, 55, 170, 65]])
+    np.testing.assert_allclose(scores, [.8])
+    empty, scores = select_fish(boxes, [.3]*6, [0]*6, (100, 200), water, False)
+    assert empty.shape == (0, 4) and not scores.size
+
+
+def test_overhead_appearance_is_direction_independent():
+    from top_appearance import features
+    rng = np.random.default_rng(42)
+    view = rng.integers(0, 256, (240, 192, 3), dtype=np.uint8)
+    center = np.array([96., 120.])
+    axis = np.array([.6, .8])
+    np.testing.assert_allclose(features(view, center, axis),
+                               features(view, center, -axis), atol=1e-5)
+
+
+def test_head_tracks_resume_after_occlusion_without_reporting_hidden_positions():
+    from tank_heads import HeadTracker
+    tracker = HeadTracker.__new__(HeadTracker)
+    tracker.tracks = {}
+    detections = [(.75, int(i == 3), np.array([.2 + i*.18, .45]), np.full(72,i/4))
+                  for i in range(4)]
+    for i in range(4):
+        seen = tracker.match(detections, i*.1)
+    assert len(seen) == 4
+    assert tracker.match([], .45) == {}
+    assert len(tracker.match(detections[1:], .6)) == 3
+    resumed = tracker.match(detections[::-1], .8)
+    for key in seen:
+        np.testing.assert_allclose(resumed[key], seen[key])
+
+
+def test_handheld_correction_aligns_stationary_background():
+    from tank_heads import Stabilizer
+    rng = np.random.default_rng(41)
+    frame = rng.integers(0, 256, (240,320,3), dtype=np.uint8)
+    motion = Stabilizer()
+    motion.apply(frame)
+    corrected = motion.apply(np.roll(frame, (3,5), axis=(0,1)))
+    assert cv2.absdiff(corrected,frame)[12:-12,12:-12].mean() < 5
+    # An unusable view must not keep the old warp indefinitely.
+    for _ in range(6):
+        motion.apply(np.zeros_like(frame))
+    assert motion.ref is None
+
+
 def _frames(y: int, moving: bool, n: int = 60):
     for i in range(n):
         f = np.full((240, 320, 3), 40, np.uint8)

@@ -484,3 +484,11 @@ Everything left needs the farm's hardware, its data or a decision from the team.
    alert. That needs the oxygen probe first, and a decision: automatic, or a person decides.
 8. Then the 2-week streaming run (Phase 3) and the rest of §9 "Left": SMS alerts and the security
     work before anything faces a network.
+
+## December 2026 implementation checkpoint
+
+- The fixed top-view tracker now reports an explicit overhead camera view. The API and dashboard use tank width for the image axis, and omit depth-dependent behavior metrics for overhead positions.
+- ESP32 firmware, USB parsing, sensor registration (including oxygen voltage), motion sensor readings, and the Windows-to-Fedora relay are in the repository. Analog probe readings require reference calibration. The firmware keeps relay outputs off.
+- A portable appearance-classifier baseline and local overhead background calibration workflow are available. The four-fish tracker uses appearance and motion to handle brief overlaps; individual grey-fish identity accuracy still needs annotated video validation.
+- Critical-alert delivery and escalation are available through a configurable webhook. A production delivery provider and its end-to-end test remain pending.
+- Hardware-free verification covers the API, migrations, serial parsing, ML tracking, and frontend and firmware builds. Next physical session: measure tank dimensions, check pH wiring, calibrate all three analog channels, validate fish identities and the live camera, and run a sustained sensor-to-Fedora test. Production setup also needs deployment-specific HTTPS, broker security, PostgreSQL integration verification and a real notification provider.

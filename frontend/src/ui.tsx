@@ -68,7 +68,7 @@ export function FishIcon({ color, size = 40, facing = 1, faded = false }: { colo
 }
 
 /** Side view of the tank. Children are positioned with x/y in 0..1 (0,0 = top-left of the water). */
-export function TankScene({ children, ratio = 2.4, label }: { children?: ReactNode; ratio?: number; label: string }) {
+export function TankScene({ children, ratio = 2.4, label, overhead = false }: { children?: ReactNode; ratio?: number; label: string; overhead?: boolean }) {
   return (
     <div className="scene" style={{ aspectRatio: String(ratio) }} role="group" aria-label={label}>
       <svg className="scene-art" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
@@ -79,10 +79,10 @@ export function TankScene({ children, ratio = 2.4, label }: { children?: ReactNo
           </linearGradient>
         </defs>
         <rect width="240" height="100" fill="url(#water)" />
-        <path d="M0 2 Q 15 0 30 2 T 60 2 T 90 2 T 120 2 T 150 2 T 180 2 T 210 2 T 240 2" fill="none" stroke="var(--surface-line)" strokeWidth="0.8" />
+        {!overhead && <><path d="M0 2 Q 15 0 30 2 T 60 2 T 90 2 T 120 2 T 150 2 T 180 2 T 210 2 T 240 2" fill="none" stroke="var(--surface-line)" strokeWidth="0.8" />
         <path d="M0 93 Q 30 89 60 92 T 120 91 T 180 93 T 240 90 V100 H0z" fill="var(--sand)" />
         <path d="M20 92 C 18 80 24 74 20 62 M24 92 C 27 82 22 76 27 66" stroke="var(--weed)" strokeWidth="1.6" fill="none" strokeLinecap="round" />
-        <path d="M214 92 C 211 78 218 70 213 56 M219 92 C 222 80 216 72 222 64" stroke="var(--weed)" strokeWidth="1.6" fill="none" strokeLinecap="round" />
+        <path d="M214 92 C 211 78 218 70 213 56 M219 92 C 222 80 216 72 222 64" stroke="var(--weed)" strokeWidth="1.6" fill="none" strokeLinecap="round" /></>}
       </svg>
       <div className="scene-layer">{children}</div>
     </div>

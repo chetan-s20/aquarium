@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.auth import SESSION_COOKIE, _encode, require_user, verify_password
+from app.config import settings
 from app.db import get_db
 from app.models import User
 from app.schemas import ORM
@@ -27,7 +28,8 @@ def login(payload: LoginCreate, response: Response, db: Session = Depends(get_db
     user = db.query(User).filter_by(name=payload.name).first()
     if not user or not verify_password(user.password_hash, payload.password, salt=user.name):
         raise HTTPException(status_code=401, detail="invalid credentials")
-    response.set_cookie(SESSION_COOKIE, _encode(user), httponly=True, samesite="lax")
+    response.set_cookie(SESSION_COOKIE, _encode(user), httponly=True, samesite="lax",
+                        secure=settings.app_env.lower() == "production")
     return UserRead.model_validate(user)
 
 

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_user
 from app.db import get_db
 from app.models import Reading, Sensor, Tank, Threshold, User
-from app.schemas import SensorStatus, TankCreate, TankRead, ThresholdRead
+from app.schemas import SensorStatus, TankCreate, TankDimensions, TankRead, ThresholdRead
 from app.services.audit import audit
 from app.services.calibration import latest_calibration
 from app.services.forecast import dawn_do_forecast, next_dawn
@@ -40,6 +40,18 @@ def create_tank(payload: TankCreate, db: Session = Depends(get_db), user: User =
 @router.get("/{tank_id}", response_model=TankRead)
 def get_tank(tank_id: str, db: Session = Depends(get_db)):
     return _tank(db, tank_id)
+
+
+@router.patch("/{tank_id}/dimensions", response_model=TankRead)
+def update_dimensions(tank_id: str, payload: TankDimensions, db: Session = Depends(get_db),
+                      user: User = Depends(require_user)):
+    tank = _tank(db, tank_id)
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(tank, key, value)
+    audit(db, user.name, "update_dimensions", "tank", tank.id)
+    db.commit()
+    db.refresh(tank)
+    return tank
 
 
 @router.get("/{tank_id}/sensors", response_model=list[SensorStatus])

@@ -3,7 +3,7 @@ services:
     image: postgres:16
     environment:
       POSTGRES_USER: aquarium
-      POSTGRES_PASSWORD: aquarium
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aquarium}
       POSTGRES_DB: aquarium
     ports:
       - "127.0.0.1:5432:5432" # host-only: the dev password must not face the network
@@ -17,12 +17,15 @@ services:
   backend:
     build: . # full-stack image: API + built dashboard
     environment:
-      DATABASE_URL: postgresql+psycopg://aquarium:aquarium@db:5432/aquarium
+      APP_ENV: ${APP_ENV:-development}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-letmein}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      DATABASE_URL: ${FISHUT_DATABASE_URL:-postgresql+psycopg://aquarium:${POSTGRES_PASSWORD:-aquarium}@db:5432/aquarium}
       SIMULATION_MODE: ${SIMULATION_MODE:-false} # true = demo tanks and simulated data
       DEVICE_API_KEY: ${DEVICE_API_KEY:-dev-device-key-change-me} # the MQTT bridge posts with this key
       DISEASE_URL: http://disease:8100 # photo checker; only up with --profile ml
     ports:
-      - "8000:8000"
+      - "${FISHUT_HTTP_BIND:-127.0.0.1}:8000:8000"
     depends_on:
       db:
         condition: service_healthy # migrations run on start and need the DB up
@@ -38,7 +41,7 @@ services:
       - ./mqtt/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro,z
       - mqttdata:/mosquitto/data
     ports:
-      - "1883:1883" # ESP32 gateways on the farm network publish here
+      - "${FISHUT_MQTT_BIND:-127.0.0.1}:1883:1883" # expose only to a trusted farm network
     restart: unless-stopped
   mqtt-bridge:
     build: .
@@ -51,6 +54,22 @@ services:
       DEVICE_API_KEY: ${DEVICE_API_KEY:-dev-device-key-change-me}
     depends_on:
       - mqtt
+      - backend
+    restart: unless-stopped
+  alert-worker:
+    profiles: ["notifications"]
+    build: .
+    command: python -m scripts.alert_worker
+    environment:
+      DATABASE_URL: ${FISHUT_DATABASE_URL:-postgresql+psycopg://aquarium:${POSTGRES_PASSWORD:-aquarium}@db:5432/aquarium}
+      APP_ENV: ${APP_ENV:-development}
+      DEVICE_API_KEY: ${DEVICE_API_KEY:-dev-device-key-change-me}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-letmein}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-}
+      ALERT_ESCALATION_MINUTES: ${ALERT_ESCALATION_MINUTES:-5}
+    depends_on:
       - backend
     restart: unless-stopped
   disease:

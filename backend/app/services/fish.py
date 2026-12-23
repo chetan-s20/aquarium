@@ -1,6 +1,6 @@
 """Per-fish behaviour and health from tracked positions.
 
-Positions use a side view of the tank: x 0 = left wall .. 1 = right wall, y 0 = surface .. 1 = bottom.
+Positions carry their camera view; overhead y measures position across the tank.
 Health is judged by comparing each fish with its tankmates on the same day, not against fixed
 numbers: what is "normal" differs by species, size and camera, but a fish that behaves very
 differently from the rest of its group is worth a look (see docs/PLAN.md, Fish tracking).
@@ -15,7 +15,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import Fish, FishPosition, Tank
+from app.models import Alert, Device, Fish, FishPosition, Tank
 
 SURFACE_BAND = 0.15  # top 15% of the water column
 BOTTOM_BAND = 0.85  # bottom 15%
@@ -89,25 +89,40 @@ def ingest_positions(db: Session, tank: Tank, items: list[dict]) -> dict:
             f.color_hex = it["color_hex"]
     if rows:
         db.bulk_insert_mappings(FishPosition, rows)
+        newest = max(row["observed_at"] for row in rows)
+        camera = db.get(Device, f"{tank.id}-camera")
+        if camera and (camera.last_seen_at is None or newest > as_utc(camera.last_seen_at)):
+            camera.last_seen_at = newest
+            if newest >= datetime.now(timezone.utc) - timedelta(minutes=settings.device_offline_minutes):
+                for alert in db.query(Alert).filter(
+                    Alert.device_id == camera.id, Alert.metric == "device_offline",
+                    Alert.resolved_at.is_(None),
+                ):
+                    alert.status = "resolved"
+                    alert.resolved_at = datetime.now(timezone.utc)
     db.commit()
     return {"stored": len(rows), "duplicates": dup, "new_fish": created}
 
 
 # ---------------------------------------------------------------- analysis
 
-def _area_words(grid: list[list[float]]) -> str:
+def _area_words(grid: list[list[float]], overhead: bool = False) -> str:
     """Which part of the tank the fish uses most, in plain words."""
     rows = [sum(r) for r in grid]
     cols = [sum(grid[r][c] for r in range(GRID_ROWS)) for c in range(GRID_COLS)]
     if not sum(rows):
         return "unknown"
-    v = ["near the surface", "in the upper water", "in mid-water", "in the lower water", "near the bottom"][rows.index(max(rows))]
+    zones = (["near the top edge", "in the upper area", "in the middle area",
+              "in the lower area", "near the bottom edge"] if overhead else
+             ["near the surface", "in the upper water", "in mid-water", "in the lower water", "near the bottom"])
+    v = zones[rows.index(max(rows))]
     third = cols.index(max(cols)) * 3 // GRID_COLS
     spread = max(cols) / sum(cols) < 0.25
     return v if spread else f"{v}, {['left side', 'middle', 'right side'][third]}"
 
 
-def _analyse(points: list[tuple], L: float, D: float, start: datetime, end: datetime) -> dict:
+def _analyse(points: list[tuple], L: float, D: float, start: datetime, end: datetime,
+             overhead: bool = False) -> dict:
     """points: [(t, x, y, size)] sorted. Returns behaviour numbers for one fish."""
     offset = timedelta(hours=settings.farm_utc_offset_hours)
     grid = [[0.0] * GRID_COLS for _ in range(GRID_ROWS)]
@@ -142,12 +157,12 @@ def _analyse(points: list[tuple], L: float, D: float, start: datetime, end: date
         "distance_m": round(distance / 100, 1),
         "active_pct": round(100 * moving_s / total_s, 1) if total_s else 0.0,
         "avg_speed_cm_s": round(distance / total_s, 2) if total_s else 0.0,
-        "surface_pct": round(100 * surface / n, 1) if n else 0.0,
-        "bottom_pct": round(100 * bottom / n, 1) if n else 0.0,
+        "surface_pct": None if overhead else (round(100 * surface / n, 1) if n else 0.0),
+        "bottom_pct": None if overhead else (round(100 * bottom / n, 1) if n else 0.0),
         "size_cm": round(median(sizes) * L, 1) if sizes else None,
         "hourly_speed_cm_s": [round(hourly_dist[h] / hourly_time[h], 2) if hourly_time[h] else None for h in range(24)],
         "heatmap": [[round(c / n, 4) if n else 0 for c in row] for row in grid],
-        "favourite_area": _area_words(grid),
+        "favourite_area": _area_words(grid, overhead),
     }
 
 
@@ -181,10 +196,10 @@ def _health(s: dict, group: dict, last_seen: Optional[datetime], is_today: bool,
         elif act and s["active_pct"] < 0.55 * act:
             flags.append({"level": "watch", "text": "Less active than the other fish",
                           "advice": "Watch it at feeding time: a fish that ignores food is often unwell."})
-        if s["bottom_pct"] > max(40.0, 2 * group.get("bottom_pct", 0)):
+        if s["bottom_pct"] is not None and s["bottom_pct"] > max(40.0, 2 * group.get("bottom_pct", 0)):
             flags.append({"level": "watch", "text": "Resting on the bottom much of the time",
                           "advice": "Sitting on the bottom can mean weakness or illness."})
-        if s["surface_pct"] > max(25.0, 2 * group.get("surface_pct", 0)):
+        if s["surface_pct"] is not None and s["surface_pct"] > max(25.0, 2 * group.get("surface_pct", 0)):
             flags.append({"level": "watch", "text": "Often staying at the surface",
                           "advice": "Fish gulp air at the surface when oxygen is low or gills are damaged. Check the oxygen reading and aerator."})
         nb = group.get("neighbour_cm")
@@ -217,19 +232,28 @@ def tank_fish_report(db: Session, tank: Tank, day: Optional[date] = None, detail
     """Behaviour + health for every fish in the tank on one farm-local day."""
     start, end, day = local_day_window(day)
     now = datetime.now(timezone.utc)
-    L, D = tank.length_cm or DEFAULT_LENGTH_CM, tank.depth_cm or DEFAULT_DEPTH_CM
+    L = tank.length_cm or DEFAULT_LENGTH_CM
     fish = db.query(Fish).filter(Fish.tank_id == tank.id).order_by(Fish.created_at, Fish.name).all()
     by_fish: dict[str, list[tuple]] = {f.id: [] for f in fish}
     q = (
-        db.query(FishPosition.fish_id, FishPosition.observed_at, FishPosition.x, FishPosition.y, FishPosition.size)
+        db.query(FishPosition.fish_id, FishPosition.observed_at, FishPosition.x, FishPosition.y, FishPosition.size, FishPosition.source)
         .filter(FishPosition.tank_id == tank.id, FishPosition.observed_at >= start, FishPosition.observed_at < end)
         .order_by(FishPosition.observed_at)
     )
-    for fid, t, x, y, size in q:
+    rows = q.all()
+    # A camera can be remounted during a day. Do not mix geometries or
+    # calculate a path between side and overhead observations.
+    overhead = bool(rows and rows[-1].source == "camera_overhead")
+    view = "overhead" if overhead else "side"
+    axis_cm = tank.width_cm if overhead else tank.depth_cm
+    D = axis_cm or DEFAULT_DEPTH_CM
+    for fid, t, x, y, size, source in rows:
+        if (source == "camera_overhead") != overhead:
+            continue
         if fid in by_fish:
             by_fish[fid].append((as_utc(t), x, y, size))
 
-    stats = {f.id: _analyse(by_fish[f.id], L, D, start, end) for f in fish}
+    stats = {f.id: _analyse(by_fish[f.id], L, D, start, end, overhead) for f in fish}
     for fid, nb in _neighbour_cm(by_fish, L, D).items():
         stats[fid]["neighbour_cm"] = nb
     judged = [stats[f.id] for f in fish if f.status == "in_tank" and stats[f.id]["samples"] >= MIN_POINTS]
@@ -253,7 +277,7 @@ def tank_fish_report(db: Session, tank: Tank, day: Optional[date] = None, detail
         if len(pts) >= 2:
             heading = 1 if pts[-1][1] >= pts[-2][1] else -1
         row = {
-            "id": f.id, "name": f.name, "track_key": f.track_key, "color_hex": f.color_hex, "notes": f.notes,
+            "id": f.id, "name": f.name, "track_key": f.track_key, "color_hex": f.color_hex, "notes": f.notes, "species": f.species,
             "in_tank": f.status == "in_tank", "status": status, "flags": flags,
             "first_seen_at": f.first_seen_at and as_utc(f.first_seen_at), "last_seen_at": last_seen,
             "last_position": {"x": last[1], "y": last[2], "heading": heading} if last else None,
@@ -272,5 +296,8 @@ def tank_fish_report(db: Session, tank: Tank, day: Optional[date] = None, detail
     out.sort(key=lambda r: (rank_status[r["status"]], natural(r["name"])))
     return {
         "tank_id": tank.id, "day": day.isoformat(), "window_start": start, "window_end": end,
-        "tank_length_cm": L, "tank_depth_cm": D, "group": group, "fish": out,
+        "tank_length_cm": L, "tank_depth_cm": tank.depth_cm or DEFAULT_DEPTH_CM,
+        "camera_view": view, "tank_view_height_cm": D,
+        "dimensions_estimated": tank.length_cm is None or axis_cm is None,
+        "group": group, "fish": out,
     }

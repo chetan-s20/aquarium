@@ -65,7 +65,8 @@ class FishTracker:
         self.background = None if background is None else cv2.GaussianBlur(background, (5, 5), 0)
         self.mog = cv2.createBackgroundSubtractorMOG2(history=2000, varThreshold=25, detectShadows=False)
         self.kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-        self.bytetrack = ByteTrackTracker(frame_rate=fps, lost_track_buffer=int(fps * 2), track_activation_threshold=0.5,
+        self.bytetrack = ByteTrackTracker(frame_rate=fps, lost_track_buffer=int(fps * 2),
+                                          track_activation_threshold=getattr(detector, "activation", 0.5),
                                           minimum_consecutive_frames=2)
         self.relink_frames = relink_seconds * fps
         self.relink_distance = relink_distance
@@ -142,17 +143,43 @@ class FishTracker:
         return seen
 
 
-def post(api: str, key: str, tank: str, positions: list[dict]) -> None:
+def post(api: str, key: str, tank: str, positions: list[dict]) -> bool:
     body = json.dumps({"positions": positions}).encode()
     req = urllib.request.Request(f"{api.rstrip('/')}/tanks/{tank}/fish-positions", body, method="POST",
                                  headers={"Content-Type": "application/json", "X-Device-Key": key})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             print(f"  sent {len(positions)} positions: {r.read().decode()}")
+            return True
     except urllib.error.HTTPError as e:
         print(f"  API rejected batch: {e.code} {e.read().decode()[:300]}", file=sys.stderr)
-    except urllib.error.URLError as e:
-        print(f"  API unreachable ({e.reason}); positions kept in CSV only", file=sys.stderr)
+        return 400 <= e.code < 500 and e.code not in (408, 429)
+    except OSError as e:
+        print(f"  API unreachable ({e})", file=sys.stderr)
+    return False
+
+
+def newest_frames(cap):
+    """Drain MJPEG while inference or a network POST is busy. Never queue old positions."""
+    from queue import Empty, Queue
+    pending = Queue(maxsize=1)
+
+    def read():
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                try:
+                    pending.get_nowait()
+                except Empty:
+                    pass
+                pending.put(frame)
+        finally:
+            pending.put(None)
+
+    threading.Thread(target=read, daemon=True).start()
+    return pending
 
 
 def main():
@@ -163,7 +190,13 @@ def main():
     ap.add_argument("--background", type=Path, help="photo of the EMPTY tank from the same camera (recommended)")
     ap.add_argument("--max-fish", type=int, default=50, help="how many fish are in the tank")
     ap.add_argument("--min-area", type=int, default=40, help="smallest blob (pixels) that counts as a fish")
-    ap.add_argument("--yolo", help="trained YOLO weights: detect fish with YOLO instead of background subtraction")
+    detectors = ap.add_mutually_exclusive_group()
+    detectors.add_argument("--yolo", help="trained YOLO weights")
+    detectors.add_argument("--aquarium", action="store_true", help="Grounding DINO fish detection")
+    detectors.add_argument("--tank-heads", action="store_true", help="Four-fish front view, trained locally")
+    detectors.add_argument("--overhead", action="store_true", help="Calibrated fixed top view of tank 1")
+    ap.add_argument("--water", default="0,0,1,1", help="normalized left,top,right,bottom for --aquarium")
+    ap.add_argument("--upside-down", action="store_true", help="rotate aquarium inference 180 degrees")
     ap.add_argument("--sample-every", type=float, default=5.0, help="seconds between stored positions")
     ap.add_argument("--start", help="ISO UTC time the video starts (files; default: file's modified time)")
     ap.add_argument("--csv", type=Path, help="also write positions here")
@@ -171,6 +204,34 @@ def main():
     ap.add_argument("--device-key", default=os.environ.get("DEVICE_API_KEY", "dev-device-key-change-me"))
     ap.add_argument("--preview-port", type=int, help="serve the frames with every detected fish circled, to check detection (e.g. 8082)")
     args = ap.parse_args()
+    detector = None
+    heads = None
+    if args.aquarium or args.tank_heads or args.overhead:
+        water = tuple(map(float, args.water.split(",")))
+        if len(water) != 4 or not (0 <= water[0] < water[2] <= 1 and 0 <= water[1] < water[3] <= 1):
+            ap.error("invalid --water rectangle")
+        if args.tank_heads or args.overhead:
+            names = {}
+            if args.api:
+                try:
+                    with urllib.request.urlopen(f"{args.api.rstrip('/')}/tanks/{args.tank}/fish", timeout=4) as r:
+                        for item in json.load(r)["fish"]:
+                            label = item["name"].removeprefix("Fish ")
+                            if label.isdigit():
+                                names[item["track_key"]] = label
+                except (OSError, ValueError, KeyError):
+                    print("Using local track IDs until next startup", file=sys.stderr)
+            if args.overhead:
+                from overhead import OverheadTracker
+                heads = OverheadTracker(names=names)
+            else:
+                from tank_heads import HeadTracker
+                heads = HeadTracker(water, names=names)
+        else:
+            from aquarium_detector import aquarium_detector
+            detector = aquarium_detector(water, args.upside_down)
+    elif args.yolo:
+        detector = yolo_detector(args.yolo)
 
     preview = None
     if args.preview_port:
@@ -208,19 +269,25 @@ def main():
         background = crop(background)
 
     tracker = FishTracker(fps, args.max_fish, args.min_area, background,
-                          detector=yolo_detector(args.yolo) if args.yolo else None)
+                          detector=detector)
     writer = None
     if args.csv:
         f = args.csv.open("w", newline="")
         writer = csv.writer(f)
-        writer.writerow(["observed_at", "track_key", "x", "y", "size", "color_hex"])
+        writer.writerow(["observed_at", "track_key", "x", "y", "size", "color_hex", "camera_view"])
     batch: list[dict] = []
     next_sample = 0.0
     frame_no = 0
     t0 = time.monotonic()
+    pending = newest_frames(cap) if (args.aquarium or heads) and live else None
     while True:
-        ok, frame = cap.read()
-        if not ok:
+        if pending is None:
+            ok, frame = cap.read()
+            if not ok:
+                break
+        else:
+            frame = pending.get()
+        if frame is None:
             break
         frame = crop(frame)
         if background is not None and frame.shape != background.shape:
@@ -228,30 +295,48 @@ def main():
         seconds = time.monotonic() - t0 if live else frame_no / fps
         now = datetime.now(timezone.utc) if live else start + timedelta(seconds=seconds)
         frame_no += 1
-        seen = tracker.update(frame)
-        if preview:  # what the detector sees (after --roi), each fish circled with its number
+        if heads:
+            shown, seen = heads.update(cv2.flip(frame, -1) if args.upside_down else frame, seconds)
+            if preview:
+                preview.put(cv2.imencode(".jpg", shown)[1].tobytes())
+        else:
+            seen = tracker.update(frame)
+        if preview and not heads:
             shown = frame.copy()
             for key, p in seen.items():
                 c = (int(p["x"] * shown.shape[1]), int(p["y"] * shown.shape[0]))
                 cv2.circle(shown, c, max(10, int(p["size"] * shown.shape[1] / 2)), (0, 255, 255), 2)
                 cv2.putText(shown, key, (c[0] + 8, c[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            if args.upside_down:
+                shown = cv2.flip(shown, -1)
             preview.put(cv2.imencode(".jpg", shown)[1].tobytes())
         if seconds < next_sample:
             continue
         next_sample += args.sample_every
         for key, p in seen.items():
-            row = {"track_key": key, "observed_at": now.isoformat(), "x": p["x"], "y": p["y"],
+            x, y = p["x"], p["y"]
+            if args.aquarium:
+                left, top, right, bottom = water
+                x = min(1, max(0, (x - left) / (right - left)))
+                y = min(1, max(0, (y - top) / (bottom - top)))
+                if args.upside_down:
+                    x, y = 1 - x, 1 - y
+            row = {"track_key": key, "observed_at": now.isoformat(), "x": x, "y": y,
+                   "camera_view": "overhead" if args.overhead else "side",
                    "size": p["size"] or None, "color_hex": p["color"]}
             batch.append(row)
             if writer:
-                writer.writerow([row["observed_at"], key, p["x"], p["y"], p["size"], p["color"]])
+                writer.writerow([row["observed_at"], key, x, y, p["size"], p["color"], row["camera_view"]])
         if args.api and batch and (live or len(batch) >= 500):  # live: the dashboard shows fish within seconds
-            post(args.api, args.device_key, args.tank, batch)
-            batch = []
+            if post(args.api, args.device_key, args.tank, batch):
+                batch = []
+            elif len(batch) > 10000:
+                print("Offline position buffer full, dropping oldest samples", file=sys.stderr)
+                batch = batch[-10000:]
     if args.api and batch:
         post(args.api, args.device_key, args.tank, batch)
     cap.release()
-    print(f"done: {frame_no} frames, {len(tracker.last)} fish identified")
+    print(f"done: {frame_no} frames, {len(heads.tracks if heads else tracker.last)} track IDs")
 
 
 if __name__ == "__main__":

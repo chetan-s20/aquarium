@@ -40,6 +40,7 @@ class Tank(Base):
     # Inside size of the area the camera sees (side view): turns pixel positions into cm.
     length_cm: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     depth_cm: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    width_cm: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
 
@@ -171,6 +172,8 @@ class Alert(Base):
     resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     acknowledged_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    notified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
@@ -238,6 +241,7 @@ class Fish(Base):
     color_hex: Mapped[Optional[str]] = mapped_column(String(7), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="in_tank")  # in_tank / removed
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    species: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     first_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)

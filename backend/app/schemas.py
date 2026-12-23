@@ -30,12 +30,19 @@ class TankCreate(BaseModel):
     notes: Optional[str] = None
     length_cm: Optional[float] = Field(default=None, gt=0)
     depth_cm: Optional[float] = Field(default=None, gt=0)
+    width_cm: Optional[float] = Field(default=None, gt=0)
 
 
 class TankRead(TankCreate, ORM):
     id: str
     created_at: UTCDateTime
     updated_at: UTCDateTime
+
+
+class TankDimensions(BaseModel):
+    length_cm: Optional[float] = Field(default=None, gt=0)
+    width_cm: Optional[float] = Field(default=None, gt=0)
+    depth_cm: Optional[float] = Field(default=None, gt=0)
 
 
 class SensorRead(ORM):

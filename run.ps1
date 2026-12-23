@@ -5,7 +5,7 @@ when there is an NVIDIA card), the Python packages and the dashboard packages.
 
     .\run.ps1                          # finds the ESP32 board itself; USB camera 1; tank-1
     .\run.ps1 -Port COM3 -Camera 0     # other hardware
-    .\run.ps1 -Fish -MaxFish 6         # also fish activity and the fish tracker (once fish are in)
+    .\run.ps1 -Fish -MaxFish 4         # also fish activity and the fish tracker (once fish are in)
 
 Close a window to stop that part; parts already running are skipped. If scripts are blocked on a PC:
     powershell -ExecutionPolicy Bypass -File run.ps1
@@ -16,7 +16,12 @@ param(
     [string]$Tank = "tank-1",
     [int]$Every = 5,         # seconds per stored board reading: 5 while calibrating, 60 after
     [switch]$Fish,           # also fish activity + tracker; on an empty tank they record only noise
-    [int]$MaxFish = 6
+    [int]$MaxFish = 4,
+    [ValidatePattern('^[0-9.]+(,[0-9.]+){3}$')]
+    [string]$Water = "0.02,0.04,0.90,0.84",
+    [switch]$Upright,
+    [switch]$Overhead,
+    [switch]$DashboardOnly
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -113,6 +118,7 @@ if ($want -ne $have -or -not (Test-Path "$root\frontend\node_modules")) {
     Set-Content -Path $stamp -Value $want
 }
 
+if ($DashboardOnly) { $Port = "" }
 if ($Port -eq "auto") {
     $boards = @(Find-Board)  # @(): one board would otherwise come back as a string, and [0] gives "C" of "COM5"
     if ($boards.Count -eq 1) { $Port = $boards[0]; Write-Host "ESP32 board found on $Port" }
@@ -130,13 +136,22 @@ Pop-Location
 
 Write-Host "Starting:"
 Start-Part "API" "$root\backend" "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000" 8000
-Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank" 8081
+if (-not $DashboardOnly) { Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank" 8081 }
 if ($Port) { Start-Part "ESP32 board" "$root\backend" "python scripts/serial_bridge.py --port $Port --tank $Tank --every $Every" }
 Start-Part "dashboard" "$root\frontend" "npm run dev" 5173
-if ($Fish) {
+if ($Fish -and -not $DashboardOnly) {
     $stream = "http://127.0.0.1:8081/$Tank.mjpg"
-    Start-Part "fish activity" $root "python ml/fish_activity.py --source $stream --tank $Tank --api http://127.0.0.1:8000"
-    Start-Part "fish tracker" $root "python ml/track_fish.py --source $stream --tank $Tank --max-fish $MaxFish --api http://127.0.0.1:8000"
+    $calibrated = Test-Path "$root/ml/models/top_background.npz"
+    $upload = "--api http://127.0.0.1:8000"
+    $mode = if ($Overhead -or $calibrated) {
+        if (-not $calibrated) { $upload = ""; Write-Host "Overhead preview only until calibrated" }
+        "--overhead"
+    } else {
+        Start-Part "fish activity" $root "python ml/fish_activity.py --source $stream --tank $Tank --api http://127.0.0.1:8000"
+        $orientation = if ($Upright) { "" } else { "--upside-down" }
+        "--aquarium --water $Water $orientation"
+    }
+    Start-Part "fish tracker" $root "python ml/track_fish.py --source $stream --tank $Tank --max-fish $MaxFish $mode --preview-port 8082 $upload"
 }
 
 for ($i = 0; $i -lt 30 -and -not (Test-Listening 5173); $i++) { Start-Sleep -Seconds 1 }

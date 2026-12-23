@@ -22,6 +22,7 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
   const [dawnDo, setDawnDo] = useState<number | null>(null);
   const [picked, setChartMetric] = useState<MetricKey | null>(null);
   const [live, setLive] = useState<SensorStatus[]>([]);
+  const [dimensions, setDimensions] = useState<Tank | null>(null);
 
   // Newest reading of every sensor, every few seconds: the tiles are live, the charts refresh each minute.
   useEffect(() => {
@@ -178,7 +179,34 @@ export function TankPage({ tank, onError, refreshKey }: { tank: Tank; onError: (
 
         <LiveView tankId={tank.id} name={tank.name} />
 
-        <SmallCharts metrics={CAMERA} points={points} />
+        {report?.camera_view !== "overhead" && <SmallCharts metrics={CAMERA} points={points} />}
+        <button className="link" onClick={async () => {
+          try { setDimensions(await api<Tank>(`/tanks/${tank.id}`)); }
+          catch (e) { onError((e as Error).message); }
+        }}>Edit tank dimensions</button>
+        {dimensions?.id === tank.id && (
+          <form className="rename" onSubmit={async (e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const body = Object.fromEntries(["length_cm", "width_cm", "depth_cm"].map(key => {
+              const value = fields.get(key);
+              return [key, value ? Number(value) : null];
+            }));
+            try {
+              await api(`/tanks/${tank.id}/dimensions`, { method: "PATCH", body: JSON.stringify(body) });
+              setDimensions(null);
+              await load();
+            } catch (e) { onError((e as Error).message); }
+          }}>
+            {([ ["length_cm", "Length (cm)"], ["width_cm", "Width (cm)"], ["depth_cm", "Water depth (cm)"] ] as const).map(([key, label]) => (
+              <label className="field" key={key}>{label}
+                <input name={key} type="number" min="0.1" step="any" defaultValue={dimensions[key] ?? ""} />
+              </label>
+            ))}
+            <button className="btn primary small" type="submit">Save dimensions</button>
+            <button className="btn small" type="button" onClick={() => setDimensions(null)}>Cancel</button>
+          </form>
+        )}
 
         <ul className="fish-grid">
           {fish.map((f) => (

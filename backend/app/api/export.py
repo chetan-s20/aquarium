@@ -78,7 +78,7 @@ def export_fish_positions(
     """Every tracked position of every fish: the raw material for behaviour analysis.
     x: 0 = left wall .. 1 = right wall; y: 0 = surface .. 1 = bottom; *_cm use the tank's size."""
     q = (
-        db.query(FishPosition, Fish.name, Tank.name, Tank.length_cm, Tank.depth_cm)
+        db.query(FishPosition, Fish.name, Tank.name, Tank.length_cm, Tank.depth_cm, Tank.width_cm)
         .join(Fish, Fish.id == FishPosition.fish_id)
         .join(Tank, Tank.id == FishPosition.tank_id)
     )
@@ -92,13 +92,15 @@ def export_fish_positions(
         q = q.filter(FishPosition.observed_at <= end)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["observed_at", "tank_id", "tank_name", "fish_id", "fish_name", "x", "y", "x_cm", "depth_cm", "length_cm", "source"])
+    w.writerow(["observed_at", "tank_id", "tank_name", "fish_id", "fish_name", "x", "y", "x_cm", "depth_cm", "length_cm", "source", "camera_view", "width_position_cm"])
     # shortcut: in-memory like readings.csv; ~35k rows per tank-day at 30 s sampling
-    for p, fish_name, tank_name, L, D in q.order_by(FishPosition.tank_id, FishPosition.fish_id, FishPosition.observed_at):
+    for p, fish_name, tank_name, L, D, W in q.order_by(FishPosition.tank_id, FishPosition.fish_id, FishPosition.observed_at):
+        overhead = p.source == "camera_overhead"
         w.writerow([
             _iso(p.observed_at), p.tank_id, tank_name, p.fish_id, fish_name, p.x, p.y,
-            round(p.x * L, 1) if L else None, round(p.y * D, 1) if D else None,
+            round(p.x * L, 1) if L else None, round(p.y * D, 1) if D and not overhead else None,
             round(p.size * L, 1) if (p.size and L) else None, p.source,
+            "overhead" if overhead else "side", round(p.y * W, 1) if overhead and W else None,
         ])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="fish-positions.csv"'})

@@ -35,12 +35,13 @@ TANKS = [
 # The real set-up (3 Dec 2026): one tank, an ESP32 board on USB (scripts/serial_bridge.py) and a USB
 # camera (ml/fish_activity.py, ml/track_fish.py). Fill in species and the camera's view size once known.
 REAL_TANKS = [dict(id="tank-1", name="Tank 1")]
-# Probes not fitted yet: no sensor rows, so nothing pretends to measure them.
-NOT_FITTED = {"dissolved_oxygen"}
+# The current firmware has all water probe channels. Uncalibrated analog
+# measurements are stored as volts with a missing calibrated measurement.
+NOT_FITTED = set()
 # Which line of the ESP32's output feeds each sensor when it is first registered, and "V" for probe
 # volts that need a calibration. After that, the dashboard's Sensor setup owns the mapping.
 BOARD_LINES = {"temperature": ("Water Temperature", None), "ph": ("pH Voltage", "V"),
-               "turbidity": ("Turbidity Voltage", "V")}
+               "turbidity": ("Turbidity Voltage", "V"), "dissolved_oxygen": ("DO Voltage", "V")}
 
 # How far a value must recover past the warning limit before an alert closes (stops flapping).
 HYSTERESIS = {"dissolved_oxygen": 0.3, "temperature": 0.5, "ph": 0.1, "turbidity": 5.0}

@@ -1,5 +1,5 @@
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from typing import Annotated
 
 
@@ -25,12 +25,30 @@ class Settings(BaseSettings):
     device_offline_minutes: int = 10
     # Disease photo checker (ml/disease_service.py), e.g. http://disease:8100; unset = feature off.
     disease_url: str = ""
+    alert_webhook_url: str = ""
+    alert_webhook_token: str = ""
+    alert_escalation_minutes: int = 5
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     @field_validator("cors_origins", mode="before")
     @classmethod
     def _split(cls, v):
         return [o.strip() for o in v.split(",") if o.strip()] if isinstance(v, str) else v
+
+    @model_validator(mode="after")
+    def validate_production(self):
+        if self.app_env.lower() == "production":
+            if (self.device_api_key == "dev-device-key-change-me" or len(self.device_api_key) < 24
+                    or self.secret_key == "dev-secret-change-me" or len(self.secret_key) < 32
+                    or self.operator_password == "letmein" or len(self.operator_password) < 12):
+                raise ValueError("Production requires unique strong DEVICE_API_KEY, SECRET_KEY and OPERATOR_PASSWORD")
+            if self.simulation_mode:
+                raise ValueError("Production cannot use simulation data")
+            if self.alert_webhook_url and not self.alert_webhook_url.startswith("https://"):
+                raise ValueError("Production alert webhook must use HTTPS")
+        if self.alert_escalation_minutes < 1:
+            raise ValueError("ALERT_ESCALATION_MINUTES must be positive")
+        return self
 
 
 settings = Settings()

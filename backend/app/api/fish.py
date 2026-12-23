@@ -20,7 +20,8 @@ class PositionIn(BaseModel):
     track_key: str = Field(min_length=1, max_length=60)
     observed_at: UTCDateTime
     x: float = Field(ge=0, le=1, description="0 = left wall, 1 = right wall")
-    y: float = Field(ge=0, le=1, description="0 = water surface, 1 = bottom")
+    y: float = Field(ge=0, le=1, description="0 to 1 along the camera's vertical image axis")
+    camera_view: Literal["side", "overhead"] = "side"
     size: Optional[float] = Field(default=None, gt=0, le=1, description="body length / tank length")
     color_hex: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
 
@@ -32,6 +33,7 @@ class PositionBatch(BaseModel):
 class FishUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=60)
     notes: Optional[str] = Field(default=None, max_length=4000)
+    species: Optional[str] = Field(default=None, max_length=120)
     status: Optional[Literal["in_tank", "removed"]] = None
 
 
@@ -45,7 +47,10 @@ def _tank(db: Session, tank_id: str) -> Tank:
 @router.post("/tanks/{tank_id}/fish-positions", status_code=201)
 def post_positions(tank_id: str, batch: PositionBatch, db: Session = Depends(get_db), _k: str = Security(require_device_key)):
     """Tracker output. Any tracker works (ours, TRex, idtracker.ai) once mapped to this shape."""
-    return ingest_positions(db, _tank(db, tank_id), [p.model_dump() for p in batch.positions])
+    return ingest_positions(db, _tank(db, tank_id), [
+        {**p.model_dump(), "source": "camera_overhead" if p.camera_view == "overhead" else "camera"}
+        for p in batch.positions
+    ])
 
 
 @router.get("/tanks/{tank_id}/fish")
@@ -75,4 +80,4 @@ def update_fish(fish_id: str, body: FishUpdate, db: Session = Depends(get_db), u
     db.flush()
     audit(db, user.name, "update_fish", "fish", fish.id)
     db.commit()
-    return {"id": fish.id, "name": fish.name, "notes": fish.notes, "status": fish.status}
+    return {"id": fish.id, "name": fish.name, "notes": fish.notes, "status": fish.status, "species": fish.species}
