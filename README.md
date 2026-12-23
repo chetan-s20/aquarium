@@ -204,6 +204,13 @@ If the Fedora Quick Tunnel restarts with a new hostname, update `FISHUT_TUNNEL_H
 and redeploy the frontend. The Vercel dashboard URL remains the same. To check the API proxy
 locally, run `node --test frontend/test/proxy.test.mjs`.
 
+**Phone alerts.** Sign in on the hosted dashboard and choose Enable notifications, grant permission,
+and choose Send test. On iPhone, add the dashboard to the Home Screen and open it there before enabling.
+Each subscribed device receives new warning and critical alert records through browser push. The
+backend must have persistent VAPID public/private keys configured and a single running
+`python -m scripts.alert_worker` process. Private keys stay on Fedora; the public key is served to
+signed-in browsers. Subscriptions and delivery records are stored in the existing database.
+
 The following commands describe the original motion-based mode.
 
 The tank camera watches the tank from the side. `ml/track_fish.py` finds every fish with OpenCV, follows

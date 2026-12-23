@@ -3,6 +3,7 @@ import { api, login, type Health, type Tank } from "./api";
 import { ExportPanel } from "./ExportPanel";
 import { FishPage } from "./FishPage";
 import { SensorsPage } from "./SensorsPage";
+import { PushSettings } from "./PushSettings";
 import { TankPage } from "./TankPage";
 import { useRoute } from "./ui";
 
@@ -141,6 +142,8 @@ export default function App() {
           {loginError && <span className="s-critical" role="alert">{loginError}</span>}
         </form>
       )}
+
+      {user && REQUIRE_LOGIN && <PushSettings />}
 
       {health?.simulation_mode && (
         <div className="notice sim">

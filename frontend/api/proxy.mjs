@@ -1,4 +1,4 @@
-const routes = /^(?:health|auth\/(?:login|logout|me)|tanks(?:\/[\w-]+(?:\/(?:dimensions|sensors|thresholds|forecast|fish|board-lines))?)?|fish\/[\w-]+|readings|alerts(?:\/[\w-]+\/acknowledge)?|sensors\/[\w-]+(?:\/calibrations)?|export\/(?:readings|fish-positions)\.csv|imports\/(?:preview|commit)|disease\/check|simulate\/run)$/;
+const routes = /^(?:health|auth\/(?:login|logout|me)|tanks(?:\/[\w-]+(?:\/(?:dimensions|sensors|thresholds|forecast|fish|board-lines))?)?|fish\/[\w-]+|readings|alerts(?:\/[\w-]+\/acknowledge)?|sensors\/[\w-]+(?:\/calibrations)?|export\/(?:readings|fish-positions)\.csv|imports\/(?:preview|commit)|disease\/check|simulate\/run|notifications\/(?:config|subscribe|unsubscribe|test))$/;
 
 function error(status, detail) {
   return Response.json({ detail }, { status, headers: { "cache-control": "no-store" } });

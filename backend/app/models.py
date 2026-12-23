@@ -177,6 +177,22 @@ class Alert(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), index=True)
+    endpoint: Mapped[str] = mapped_column(String(1800), unique=True)
+    keys: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
+class PushDelivery(Base):
+    __tablename__ = "push_deliveries"
+    subscription_id: Mapped[str] = mapped_column(String(36), ForeignKey("push_subscriptions.id"), primary_key=True)
+    alert_id: Mapped[str] = mapped_column(String(36), ForeignKey("alerts.id"), primary_key=True)
+    delivered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+
 class ImportRun(Base):
     __tablename__ = "import_runs"
 

@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     alert_webhook_url: str = ""
     alert_webhook_token: str = ""
     alert_escalation_minutes: int = 5
+    push_vapid_private_key: str = ""
+    push_vapid_public_key: str = ""
+    push_vapid_subject: str = "https://fishut-one.vercel.app/"
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     @field_validator("cors_origins", mode="before")
