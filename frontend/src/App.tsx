@@ -7,6 +7,7 @@ import { TankPage } from "./TankPage";
 import { useRoute } from "./ui";
 
 type User = { name: string; role: string };
+const REQUIRE_LOGIN = import.meta.env.VITE_REQUIRE_LOGIN === "true";
 
 export default function App() {
   const route = useRoute(); // [] | ["tank", id] | ["fish", id] | ["sensors"] | ["download"]
@@ -20,20 +21,27 @@ export default function App() {
 
   // Viewing is open; saving anything (alerts, fish notes, demo data) needs an operator login.
   const [user, setUser] = useState<User | null>(null);
-  const [showLogin, setShowLogin] = useState(false);
+  const [showLogin, setShowLogin] = useState(REQUIRE_LOGIN);
   const [loginName, setLoginName] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([api<Health>("/health"), api<Tank[]>("/tanks")])
+  const loadTanks = useCallback(() => {
+    return Promise.all([api<Health>("/health"), api<Tank[]>("/tanks")])
       .then(([h, t]) => {
         setHealth(h);
         setTanks(t);
       })
       .catch((e: Error) => setError(`Can't reach the monitoring server (${e.message}). Check that the backend is running.`));
-    api<User>("/auth/me").then(setUser).catch(() => setUser(null));
   }, []);
+
+  useEffect(() => {
+    if (!REQUIRE_LOGIN) void loadTanks();
+    api<User>("/auth/me").then((session) => {
+      setUser(session);
+      if (REQUIRE_LOGIN) void loadTanks();
+    }).catch(() => setUser(null));
+  }, [loadTanks]);
 
   const page = route[0] ?? "tank";
   const routeTankId = page === "tank" ? route[1] : undefined;
@@ -50,6 +58,7 @@ export default function App() {
       setShowLogin(false);
       setLoginPassword("");
       setError(null);
+      if (REQUIRE_LOGIN) await loadTanks();
     } catch {
       setLoginError("Wrong name or password.");
     }
@@ -58,6 +67,7 @@ export default function App() {
   async function logout() {
     await api("/auth/logout", { method: "POST" }).catch(() => null);
     setUser(null);
+    if (REQUIRE_LOGIN) { setTanks([]); setShowLogin(true); setHealth(null); setError(null); }
   }
 
   async function generate() {
@@ -118,7 +128,7 @@ export default function App() {
 
       {showLogin && !user && (
         <form className="notice login" onSubmit={(e) => { e.preventDefault(); void submitLogin(); }}>
-          <span>Log in to mark alerts as seen, rename fish and save notes.</span>
+          <span>{REQUIRE_LOGIN ? "Log in to access your aquarium dashboard." : "Log in to mark alerts as seen, rename fish and save notes."}</span>
           <label className="field">
             Name
             <input value={loginName} onChange={(e) => setLoginName(e.target.value)} autoComplete="username" autoFocus />
@@ -150,7 +160,7 @@ export default function App() {
         </div>
       )}
 
-      {page === "fish" && route[1] ? (
+      {REQUIRE_LOGIN && !user ? null : page === "fish" && route[1] ? (
         <FishPage key={route[1]} fishId={route[1]} onError={onError} />
       ) : page === "sensors" ? (
         <SensorsPage tanks={tanks} onError={onError} />

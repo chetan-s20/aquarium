@@ -8,6 +8,7 @@ __pycache__/
 .pytest_cache/
 node_modules/
 frontend/dist/
+.vercel/
 # Built frontend served by the backend in the deploy container
 backend/static/
 # Data / models

@@ -262,6 +262,7 @@ function LiveView({ tankId, name }: { tankId: string; name: string }) {
     }, 10_000);
     return () => clearTimeout(id);
   }, [off]);
+  if (import.meta.env.VITE_REQUIRE_LOGIN === "true") return <p className="hint live-off">Live video is available on the local aquarium computer.</p>;
   if (off)
     return (
       <p className="hint live-off">
