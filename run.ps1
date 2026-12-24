@@ -1,7 +1,6 @@
 <#
 Start FISHUT live: API, camera stream, ESP32 board and dashboard, each in its own window.
-Installs what is missing first: Python and Node (asks before using winget), PyTorch (the GPU build
-when there is an NVIDIA card), the Python packages and the dashboard packages.
+Installs missing dependencies. PyTorch is only needed when fish tracking is enabled.
 
     .\run.ps1                          # finds the ESP32 board itself; USB camera 1; tank-1
     .\run.ps1 -Port COM3 -Camera 0     # other hardware
@@ -11,17 +10,25 @@ Close a window to stop that part; parts already running are skipped. If scripts 
     powershell -ExecutionPolicy Bypass -File run.ps1
 #>
 param(
+    [ValidatePattern('^(auto|none|COM[0-9]+)?$')]
     [string]$Port = "auto",  # ESP32 board; auto = the one USB-serial board plugged in
+    [ValidateRange(0, 2147483647)]
     [int]$Camera = 1,        # USB tank camera; 0 is usually the laptop's own camera
+    [ValidatePattern('^[A-Za-z0-9_-]{1,19}$')]
     [string]$Tank = "tank-1",
+    [ValidateRange(1, 2147483647)]
     [int]$Every = 5,         # seconds per stored board reading: 5 while calibrating, 60 after
     [switch]$Fish,           # also fish activity + tracker; on an empty tank they record only noise
+    [ValidateRange(1, 2147483647)]
     [int]$MaxFish = 4,
     [ValidatePattern('^[0-9.]+(,[0-9.]+){3}$')]
     [string]$Water = "0.02,0.04,0.90,0.84",
     [switch]$Upright,
     [switch]$Overhead,
-    [switch]$DashboardOnly
+    [switch]$DashboardOnly,
+    [switch]$NoCamera,
+    [switch]$ListPorts,
+    [switch]$NoBrowser
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
@@ -40,9 +47,12 @@ function Start-Part([string]$title, [string]$dir, [string]$command, [int]$port =
         Write-Host "  $title is already running"
         return
     }
+    $dir = $dir.Replace("'", "''")
     $inner = "`$Host.UI.RawUI.WindowTitle = 'FISHUT $title'; Set-Location -LiteralPath '$dir'; $command"
-    Start-Process powershell -ArgumentList "-NoExit", "-NoProfile", "-Command", $inner | Out-Null
-    Write-Host "  started $title"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($inner))
+    $shell = (Get-Process -Id $PID).Path
+    Start-Process $shell -ArgumentList "-NoExit", "-NoProfile", "-EncodedCommand", $encoded | Out-Null
+    Write-Host "  launched $title"
 }
 
 function Invoke-Quiet([scriptblock]$command) {
@@ -59,7 +69,11 @@ function Test-Python {
 
 function Test-Node {
     $v = Invoke-Quiet { node --version }
-    $v -match '^v(\d+)' -and [int]$Matches[1] -ge 20
+    if (-not (Get-Command npm.cmd -ErrorAction SilentlyContinue) -or $v -notmatch '^v(\d+\.\d+\.\d+)$') { return $false }
+    $version = [version]$Matches[1]
+    ($version.Major -eq 20 -and $version -ge [version]'20.19.0') -or
+        ($version.Major -eq 22 -and $version -ge [version]'22.13.0') -or
+        ($version -ge [version]'23.5.0')
 }
 
 function Install-Tool([string]$what, [string]$wingetId, [scriptblock]$test) {
@@ -73,6 +87,7 @@ function Install-Tool([string]$what, [string]$wingetId, [scriptblock]$test) {
 }
 
 function Find-Board {
+    if (-not (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue)) { return }
     # USB-serial chips on ESP32 boards: CH340/CH9102 (1A86), CP210x (10C4), FTDI (0403), ESP32-S2/S3 USB (303A)
     $chips = "VID_1A86", "VID_10C4", "VID_0403", "VID_303A"
     @(Get-PnpDevice -Class Ports -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
@@ -80,66 +95,123 @@ function Find-Board {
         } | ForEach-Object { if ($_.FriendlyName -match '\((COM\d+)\)') { $Matches[1] } })
 }
 
+$startCamera = -not ($DashboardOnly -or $NoCamera)
+if ($ListPorts -or (-not $DashboardOnly -and $Port -and $Port -ne 'none')) {
+    $ports = @([System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object -Unique)
+    $available = if ($ports.Count) { $ports -join ', ' } else { 'none' }
+    if ($ListPorts -or $Port -eq 'auto') {
+        $boards = @(Find-Board | Where-Object { $ports -contains $_ } | Sort-Object -Unique)
+        if ($ListPorts) {
+            $recognized = if ($boards.Count) { $boards -join ', ' } else { 'none' }
+            Write-Host "Available COM ports: $available"
+            Write-Host "Recognized USB-serial ports: $recognized"
+            return
+        }
+        if ($boards.Count -eq 1) {
+            $Port = $boards[0]
+            Write-Host "Recognized USB-serial adapter on $Port"
+        } else {
+            Write-Warning "Could not select one USB-serial adapter. Available COM ports: $available. Use -Port COMx to select the ESP32. Continuing without the bridge."
+            $Port = ''
+        }
+    } elseif ($ports -notcontains $Port) {
+        Write-Warning "$Port is currently unavailable. Available COM ports: $available. The bridge will retry until the selected port is available."
+    }
+} else {
+    $Port = ''
+}
+
+if ($Fish -and -not $startCamera) {
+    throw "-Fish requires the camera. Remove -NoCamera or -DashboardOnly to start tracking."
+}
+
 Write-Host "Checking requirements"
 Install-Tool "Python 3.11+" "Python.Python.3.11" { Test-Python }
-Install-Tool "Node.js 20+" "OpenJS.NodeJS.LTS" { Test-Node }
+Install-Tool "Node.js 20.19+, 22.13+, or 23.5+" "OpenJS.NodeJS.LTS" { Test-Node }
 
-# Packages: only on the first run, or when a requirements file changes (the stamp is gitignored)
-$lists = "$root\backend\requirements.txt", "$root\ml\requirements.txt", "$root\frontend\package-lock.json"
-# ...and per Python: a venv and the system Python each need their own packages
-$want = (($lists | ForEach-Object { (Get-FileHash $_).Hash }) -join ",") + "|" + (Invoke-Quiet { python -c "import sys; print(sys.executable)" })
-$stamp = "$root\.deps-stamp"
-$have = if (Test-Path $stamp) { (Get-Content $stamp -Raw).Trim() } else { "" }
-if ($want -ne $have -or -not (Test-Path "$root\frontend\node_modules")) {
-    Write-Host "Installing packages (first run, or the requirements changed)"
-    Invoke-Quiet { python -c "import torch" } | Out-Null
-    if ($LASTEXITCODE) {
-        # pip's default PyTorch is CPU-only: take a CUDA build when there is an NVIDIA card. Not every
-        # CUDA index has every Python (cu121 has no 3.13), so take the first that has this one;
-        # cu128 also covers RTX 50-series cards.
+# Separate stamps keep dashboard installs independent of camera and tracker packages.
+$lists = @("$root\backend\requirements.txt")
+$imports = "import fastapi, uvicorn, sqlalchemy, alembic, serial"
+if ($startCamera) { $imports += "; import cv2" }
+if ($Fish) {
+    $lists += "$root\ml\requirements.txt"
+    $imports += "; import torch, torchvision, supervision, trackers"
+}
+$pythonPath = Invoke-Quiet { python -c "import sys; print(sys.executable)" }
+$want = (($lists | ForEach-Object { (Get-FileHash -LiteralPath $_).Hash }) -join ",") + "|" + $pythonPath
+$stamp = if ($Fish) { "$root\.deps-stamp-fish" } else { "$root\.deps-stamp-backend" }
+$have = if (Test-Path -LiteralPath $stamp) { (Get-Content -LiteralPath $stamp -Raw).Trim() } else { "" }
+if ($want -ne $have -or (Invoke-Quiet { python -c "$imports; print('ready')" }) -ne 'ready') {
+    Write-Host "Installing Python packages"
+    if ($Fish -and (Invoke-Quiet { python -c "import torch, torchvision; print('ready')" }) -ne 'ready') {
         $indexes = if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { "cu128", "cu126", "cpu" } else { "cpu" }
         foreach ($index in $indexes) {
             python -m pip install torch torchvision --index-url "https://download.pytorch.org/whl/$index"
             if (-not $LASTEXITCODE) { break }
-            Write-Warning "no PyTorch build for this Python on $index; trying the next"
+            Write-Warning "PyTorch installation failed from $index."
         }
-        if ($LASTEXITCODE) { throw "installing PyTorch failed" }
-        if ($index -ne "cpu" -and (Invoke-Quiet { python -c "import torch; print(torch.cuda.is_available())" }) -ne "True") {
-            Write-Warning "PyTorch is installed but cannot use the GPU: update the NVIDIA driver (models then run on the CPU, slower)"
-        }
+        if ($LASTEXITCODE) { throw "Installing PyTorch failed." }
     }
-    python -m pip install -r "$root\backend\requirements.txt" -r "$root\ml\requirements.txt"
-    if ($LASTEXITCODE) { throw "installing the Python packages failed (close FISHUT windows that use them and run again)" }
-    Push-Location "$root\frontend"
-    npm install --no-audit --no-fund
-    $npmFailed = $LASTEXITCODE
-    Pop-Location
-    if ($npmFailed) { throw "installing the dashboard packages failed" }
-    Set-Content -Path $stamp -Value $want
+    $pipArgs = @('install')
+    foreach ($file in $lists) { $pipArgs += @('-r', $file) }
+    if ($startCamera -and -not $Fish) { $pipArgs += 'opencv-python>=4.10' }
+    python -m pip @pipArgs
+    if ($LASTEXITCODE) { throw "Installing Python packages failed." }
+    Set-Content -LiteralPath $stamp -Value $want
 }
 
-if ($DashboardOnly) { $Port = "" }
-if ($Port -eq "auto") {
-    $boards = @(Find-Board)  # @(): one board would otherwise come back as a string, and [0] gives "C" of "COM5"
-    if ($boards.Count -eq 1) { $Port = $boards[0]; Write-Host "ESP32 board found on $Port" }
-    elseif ($boards.Count -eq 0) { Write-Warning "No ESP32 board found: plug it in, or pass -Port COMx. Starting without it."; $Port = "" }
-    else { throw "Several USB-serial boards found ($($boards -join ', ')): pass the ESP32's with -Port COMx" }
+$stamp = "$root\.deps-stamp"
+$want = (Get-FileHash -LiteralPath "$root\frontend\package-lock.json").Hash + "|" + (node --version)
+$have = if (Test-Path -LiteralPath $stamp) { (Get-Content -LiteralPath $stamp -Raw).Trim() } else { "" }
+if ($want -ne $have -or -not (Test-Path -LiteralPath "$root\frontend\node_modules\.bin\vite.cmd")) {
+    Write-Host "Installing dashboard packages"
+    npm.cmd ci --prefix "$root\frontend" --no-audit --no-fund
+    if ($LASTEXITCODE) { throw "Installing dashboard packages failed." }
+    Set-Content -LiteralPath $stamp -Value $want
 }
 
-Write-Host "Database: migrations and the tank registration (safe to repeat)"
-Push-Location "$root\backend"
-python -m alembic upgrade head
-if ($LASTEXITCODE) { Pop-Location; throw "database migration failed" }
-python scripts/seed.py
-if ($LASTEXITCODE) { Pop-Location; throw "registering the tank failed" }
-Pop-Location
+function Wait-Http([string]$url, [string]$service, [scriptblock]$check) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        try {
+            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2
+            if (& $check $response) { return }
+        } catch {
+            # The process may still be starting.
+        }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "$service did not respond as expected at $url. Check its window for startup errors or a port conflict."
+}
 
-Write-Host "Starting:"
-Start-Part "API" "$root\backend" "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000" 8000
-if (-not $DashboardOnly) { Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank" 8081 }
+$previousSimulationMode = $env:SIMULATION_MODE
+try {
+    $env:SIMULATION_MODE = "false"
+    Write-Host "Database: migrations and the tank registration (safe to repeat)"
+    Push-Location -LiteralPath "$root\backend"
+    try {
+        python -m alembic upgrade head
+        if ($LASTEXITCODE) { throw "Database migration failed." }
+        python scripts/seed.py --tank $Tank
+        if ($LASTEXITCODE) { throw "Registering the tank failed." }
+    } finally {
+        Pop-Location
+    }
+
+    Write-Host "Starting:"
+    Start-Part "API" "$root\backend" "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000" 8000
+} finally {
+    $env:SIMULATION_MODE = $previousSimulationMode
+}
+Wait-Http "http://127.0.0.1:8000/health" "Live API" {
+    param($response)
+    $health = $response.Content | ConvertFrom-Json
+    $health.status -eq 'ok' -and $health.database -eq 'ok' -and $health.simulation_mode -is [bool] -and -not $health.simulation_mode
+}
+if ($startCamera) { Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank" 8081 }
 if ($Port) { Start-Part "ESP32 board" "$root\backend" "python scripts/serial_bridge.py --port $Port --tank $Tank --every $Every" }
-Start-Part "dashboard" "$root\frontend" "npm run dev" 5173
-if ($Fish -and -not $DashboardOnly) {
+Start-Part "dashboard" "$root\frontend" "npm.cmd run dev -- --port 5173 --strictPort" 5173
+if ($Fish) {
     $stream = "http://127.0.0.1:8081/$Tank.mjpg"
     $calibrated = Test-Path "$root/ml/models/top_background.npz"
     $upload = "--api http://127.0.0.1:8000"
@@ -154,6 +226,10 @@ if ($Fish -and -not $DashboardOnly) {
     Start-Part "fish tracker" $root "python ml/track_fish.py --source $stream --tank $Tank --max-fish $MaxFish $mode --preview-port 8082 $upload"
 }
 
-for ($i = 0; $i -lt 30 -and -not (Test-Listening 5173); $i++) { Start-Sleep -Seconds 1 }
-Start-Process "http://localhost:5173/#/sensors"
-Write-Host "Dashboard: http://localhost:5173  (Sensors page opened)"
+$dashboard = "http://localhost:5173"
+Wait-Http $dashboard "dashboard" {
+    param($response)
+    $response.Content -like '*id="root"*' -and $response.Content -like '*/@vite/client*'
+}
+Write-Host "Dashboard: $dashboard/#/sensors"
+if (-not $NoBrowser) { Start-Process "$dashboard/#/sensors" }

@@ -8,6 +8,7 @@ Safe to re-run: existing rows are kept and demo readings are only topped up to n
 """
 import argparse
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -47,7 +48,7 @@ BOARD_LINES = {"temperature": ("Water Temperature", None), "ph": ("pH Voltage", 
 HYSTERESIS = {"dissolved_oxygen": 0.3, "temperature": 0.5, "ph": 0.1, "turbidity": 5.0}
 
 
-def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
+def seed(db: Session, hours: int = 168, fish_hours: int = 48, *, tank_id: str = "tank-1") -> int:
     if not db.query(User).filter_by(name="operator").first():
         db.add(User(name="operator",
                     password_hash=hash_password(settings.operator_password, salt="operator"),
@@ -63,7 +64,8 @@ def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
             ))
     demo = settings.simulation_mode
     status = "simulated" if demo else "active"
-    for t in TANKS if demo else REAL_TANKS:
+    real_tanks = REAL_TANKS if tank_id == "tank-1" else [dict(id=tank_id, name=tank_id)]
+    for t in TANKS if demo else real_tanks:
         if not db.get(Tank, t["id"]):
             db.add(Tank(**t))
             db.flush()  # PostgreSQL enforces foreign keys: the tank row must exist before its devices
@@ -96,10 +98,13 @@ def seed(db: Session, hours: int = 168, fish_hours: int = 48) -> int:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hours", type=int, default=168)
+    ap.add_argument("--tank", default="tank-1", help="Tank ID to register in live mode")
     args = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,19}", args.tank):
+        ap.error("--tank must contain 1 to 19 letters, digits, underscores or hyphens")
     with SessionLocal() as session:
-        n = seed(session, args.hours)
+        n = seed(session, args.hours, tank_id=args.tank)
     if settings.simulation_mode:
         print(f"Seeded demo tanks; inserted {n} SIMULATED readings and 48 h of SIMULATED fish positions.")
     else:
-        print(f"Registered {', '.join(t['id'] for t in REAL_TANKS)} (SIMULATION_MODE=false: no demo data).")
+        print(f"Registered {args.tank} (SIMULATION_MODE=false: no demo data).")

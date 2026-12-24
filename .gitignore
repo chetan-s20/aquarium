@@ -22,5 +22,5 @@ ml/models/
 Thumbs.db
 
 # run.ps1: which requirements were installed last
-.deps-stamp
+.deps-stamp*
 firmware/.pio/

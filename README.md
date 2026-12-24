@@ -69,29 +69,33 @@ With the ESP32 board and the USB camera plugged in, from the repo root:
 
 It installs what is missing, then starts everything:
 
-1. **Python 3.11+ and Node.js 20+**: if either is missing it offers to install it with `winget`
-   (you confirm, and accept the licence in winget's own prompt).
-2. **Packages**: PyTorch (the GPU build when there is an NVIDIA card; pip's default is CPU-only), the
-   backend and ML Python packages, and the dashboard's npm packages. Only on the first run or when
-   a requirements file changes, so later starts take seconds.
-3. **The ESP32 board** is found by its USB-serial chip (CH340, CP210x, FTDI or ESP32 USB); with none
-   plugged in it starts without it, with several it asks for `-Port`.
-4. **Database** brought up to date and `tank-1` registered.
-5. One window each for the API, the camera stream, the ESP32 board and the dashboard, then the
-   **Sensors** page opens at http://localhost:5173.
+1. **Python 3.11+ and a compatible Node.js release** (20.19+ on Node 20, 22.13+ on Node 22,
+   or 23.5+). The launcher offers to install missing runtimes with `winget`.
+2. **Packages** for the selected features. The camera uses OpenCV, and `-Fish` also installs the
+   ML packages and PyTorch. The dashboard dependencies install from its npm lockfile.
+3. **ESP32 discovery** checks for one recognized USB-serial adapter. If discovery is inconclusive,
+   the launcher prints the available COM ports and continues. Use `-ListPorts` to inspect ports
+   without starting anything, or `-Port COM5` to select a port explicitly.
+4. **Database** migrations and live tank registration. The launcher uses live mode.
+5. One window each for the enabled services. The **Sensors** page opens at http://localhost:5173
+   once the API and dashboard respond.
 
-Parts already running are skipped; close a window to stop that part. Options:
+Close a service window to stop that part. If you change the camera index, COM port, or tank, close
+the affected service windows before relaunching so they pick up the new settings.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `-Port` | `auto` | ESP32 board's serial port, e.g. `COM5` (Device Manager, "Ports") |
-| `-Camera` | `1` | USB tank camera (0 is usually the laptop's own camera) |
-| `-Tank` | `tank-1` | Tank id in the dashboard |
-| `-Every` | `5` | Seconds per stored board reading: 5 while checking and calibrating, 60 after |
-| `-Fish`, `-MaxFish` | off, 4 | Run activity and fish detection. Four is a ceiling, never a target. |
-| `-Overhead` | off | Use the fixed overhead tracker; preview only until a background calibration is present. |
-| `-DashboardOnly` | off | Start API and dashboard without hardware. |
-| `-Water` | `0.02,0.04,0.90,0.84` | Left, top, right and bottom fractions in the raw front-glass camera view. Adjust after moving the camera. |
+| `-Port` | `auto` | ESP32 serial port, such as `COM5`. Use `none` to skip the bridge. |
+| `-ListPorts` | off | Show available COM ports and recognized USB-serial adapters, then exit. |
+| `-Camera` | `1` | USB tank camera index. Index 0 is usually the laptop's own camera. |
+| `-NoCamera` | off | Skip the camera while allowing the serial bridge to run. |
+| `-Tank` | `tank-1` | Live tank ID to register and monitor, up to 19 letters, digits, underscores or hyphens. |
+| `-Every` | `5` | Seconds per stored board reading. Use 60 after calibration. |
+| `-Fish`, `-MaxFish` | off, 4 | Enable fish tracking and set the maximum fish count. |
+| `-Overhead` | off | Use the fixed overhead tracker. It previews until a background calibration is present. |
+| `-DashboardOnly` | off | Start the API and dashboard without hardware. |
+| `-NoBrowser` | off | Print the Sensors URL without opening a browser. |
+| `-Water` | `0.02,0.04,0.90,0.84` | Left, top, right and bottom fractions in the raw front-glass camera view. |
 | `-Upright` | off | Use if the USB camera is mounted right side up. |
 
 Close the Windows Camera app first: only one program can use a camera. If PowerShell blocks
