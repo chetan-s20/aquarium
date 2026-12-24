@@ -191,6 +191,12 @@ long overlap or restart. The fish dashboard uses tank width for overhead positio
 depth-dependent metrics. Older generic camera records retain their original side-view interpretation.
 Enter actual tank dimensions and operator-confirmed species in the dashboard.
 
+To build the Windows owner setup ZIP, run `python setup/build_owner_zip.py` from the repository.
+It requires the current private relay files under `data/camera_check/` and the fixed-camera
+calibration at `ml/models/top_background.npz`. The ZIP is written to the ignored `data/` directory.
+Share it privately with the tank owner, who can extract it and double-click `Start-FISHUT.cmd`.
+`Check-Connection.cmd` checks Fedora and the hosted API without starting hardware.
+
 ### Hosted dashboard (Vercel)
 
 The `frontend/` directory is deployable as a Vercel Vite project. Set the production environment

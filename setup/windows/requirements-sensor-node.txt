@@ -1,0 +1,6 @@
+opencv-python==5.1.0.95
+numpy==2.4.6
+scipy==1.17.1
+supervision==0.32.0
+trackers==2.7.0
+pyserial==3.5

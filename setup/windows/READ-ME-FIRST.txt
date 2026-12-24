@@ -1,0 +1,15 @@
+FISHUT | OWNER SETUP FOR WINDOWS
+
+1. Extract the entire ZIP to a folder on the aquarium PC. Do not run it inside the ZIP.
+2. Install Python 3.11 and Node.js 22 LTS (22.12+) if missing. Reopen the folder afterward.
+3. Plug in the ESP32 and USB camera. Close Windows Camera, other webcam apps and Arduino Serial Monitor.
+4. Double-click Start-FISHUT.cmd. The first run downloads dependencies. Choose the ESP32 COM port and camera index when prompted. Keep its window open.
+5. Look for "Fedora connected". Open the local camera preview at http://127.0.0.1:8081/tank-1.mjpg or the tracked preview at http://127.0.0.1:8082/tank-1.mjpg.
+6. If the camera shows no frames, stop with Ctrl+C and restart using camera index 0 instead of 1.
+7. After about one minute open https://fishut-one.vercel.app/#/sensors and sign in with the operator details provided separately. Check that sensor timestamps advance. On Tank 1, look for recent fish detections. Live video is local, and pH, oxygen and turbidity remain in volts until the probes are calibrated.
+
+Check-Connection.cmd checks Fedora and the hosted API without starting hardware.
+
+The included overhead calibration is for the existing fixed camera angle on Tank 1. If the camera mounting or angle changed, the tracking calibration must be reviewed before relying on detections.
+
+This ZIP contains private relay credentials. Keep both the ZIP and the extracted folder private. If the Quick Tunnel hostname changes, request the current relay configuration from the setup sender. If you get stuck, send the terminal error and ESP32 COM port, without uploading relay files or operator credentials.
