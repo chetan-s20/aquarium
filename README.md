@@ -75,7 +75,10 @@ It installs what is missing, then starts everything:
    ML packages and PyTorch. The dashboard dependencies install from its npm lockfile.
 3. **ESP32 discovery** checks for one recognized USB-serial adapter. If discovery is inconclusive,
    the launcher prints the available COM ports and continues. Use `-ListPorts` to inspect ports
-   without starting anything, or `-Port COM5` to select a port explicitly.
+   without starting anything, or `-Port COM5` to select a port explicitly. If Windows sees a
+   CP210x adapter without a COM port, normal startup offers to install the official Silicon Labs
+   driver. Run `.\run.ps1 -InstallCp210xDriver -ListPorts` to install it and list ports without
+   starting the aquarium services. Windows prompts for administrator approval.
 4. **Database** migrations and live tank registration. The launcher uses live mode.
 5. One window each for the enabled services. The **Sensors** page opens at http://localhost:5173
    once the API and dashboard respond.
@@ -87,6 +90,7 @@ the affected service windows before relaunching so they pick up the new settings
 |---|---|---|
 | `-Port` | `auto` | ESP32 serial port, such as `COM5`. Use `none` to skip the bridge. |
 | `-ListPorts` | off | Show available COM ports and recognized USB-serial adapters, then exit. |
+| `-InstallCp210xDriver` | off | Download and install the Silicon Labs CP210x driver with Windows administrator approval. |
 | `-Camera` | `1` | USB tank camera index. Index 0 is usually the laptop's own camera. |
 | `-NoCamera` | off | Skip the camera while allowing the serial bridge to run. |
 | `-Tank` | `tank-1` | Live tank ID to register and monitor, up to 19 letters, digits, underscores or hyphens. |

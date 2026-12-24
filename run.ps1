@@ -28,6 +28,7 @@ param(
     [switch]$DashboardOnly,
     [switch]$NoCamera,
     [switch]$ListPorts,
+    [switch]$InstallCp210xDriver,
     [switch]$NoBrowser
 )
 $ErrorActionPreference = "Stop"
@@ -95,11 +96,67 @@ function Find-Board {
         } | ForEach-Object { if ($_.FriendlyName -match '\((COM\d+)\)') { $Matches[1] } })
 }
 
+function Find-Cp210xWithoutPort {
+    if (-not (Get-Command Get-PnpDevice -ErrorAction SilentlyContinue)) { return }
+    Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
+        $_.InstanceId -like 'USB\VID_10C4&*' -and
+            ($_.InstanceId -like 'USB\VID_10C4&PID_EA60*' -or $_.FriendlyName -match 'CP210') -and
+            $_.FriendlyName -notmatch '\(COM\d+\)'
+    }
+}
+
+function Install-Cp210xDriver {
+    $url = 'https://www.silabs.com/documents/public/software/CP210x_Universal_Windows_Driver.zip'
+    $work = Join-Path ([IO.Path]::GetTempPath()) ("fishut-cp210x-" + [guid]::NewGuid())
+    New-Item -ItemType Directory -Path $work | Out-Null
+    try {
+        $archive = Join-Path $work 'driver.zip'
+        $package = Join-Path $work 'driver'
+        Write-Host "Downloading the CP210x driver from Silicon Labs. Windows will ask for administrator approval to install it."
+        Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 60 -OutFile $archive
+        Expand-Archive -LiteralPath $archive -DestinationPath $package
+        $inf = @(Get-ChildItem -LiteralPath $package -Recurse -File -Filter 'silabser.inf')
+        if ($inf.Count -ne 1) { throw "Expected one silabser.inf in the Silicon Labs package." }
+        $installer = Join-Path $env:SystemRoot 'System32\pnputil.exe'
+        $result = Start-Process -FilePath $installer -ArgumentList @('/add-driver', ('"{0}"' -f $inf[0].FullName), '/install') -Verb RunAs -Wait -PassThru
+        if ($result.ExitCode -eq 3010) {
+            Write-Warning "Windows requires a restart to finish installing the CP210x driver."
+        } elseif ($result.ExitCode -ne 0) {
+            throw "Windows driver installation returned exit code $($result.ExitCode)."
+        }
+    } finally {
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $startCamera = -not ($DashboardOnly -or $NoCamera)
-if ($ListPorts -or (-not $DashboardOnly -and $Port -and $Port -ne 'none')) {
+if ($ListPorts -or $InstallCp210xDriver -or (-not $DashboardOnly -and $Port -and $Port -ne 'none')) {
+    $needsDriver = @(Find-Cp210xWithoutPort)
+    $installDriver = $InstallCp210xDriver
+    if ($needsDriver.Count) {
+        Write-Warning "Windows sees a CP210x USB-to-UART device without a COM port."
+        if (-not $installDriver) {
+            if ($ListPorts) {
+                Write-Host "To install the Silicon Labs driver, run .\run.ps1 -InstallCp210xDriver -ListPorts"
+            } elseif ($Port -eq 'auto') {
+                $installDriver = (Read-Host "Download and install the Silicon Labs CP210x driver? [y/N]") -match '^(y|yes)$'
+            }
+        }
+    }
+    if ($installDriver) {
+        try {
+            Install-Cp210xDriver
+        } catch {
+            Write-Warning "CP210x driver installation failed. $($_.Exception.Message)"
+            Write-Host "Driver downloads: https://www.silabs.com/software-and-tools/usb-to-uart-bridge-vcp-drivers"
+        }
+        if (@(Find-Cp210xWithoutPort).Count) {
+            Write-Warning "A CP210x device still has no COM port. Reconnect the ESP32 and run .\run.ps1 -ListPorts again."
+        }
+    }
     $ports = @([System.IO.Ports.SerialPort]::GetPortNames() | Sort-Object -Unique)
     $available = if ($ports.Count) { $ports -join ', ' } else { 'none' }
-    if ($ListPorts -or $Port -eq 'auto') {
+    if ($ListPorts -or (-not $DashboardOnly -and $Port -eq 'auto')) {
         $boards = @(Find-Board | Where-Object { $ports -contains $_ } | Sort-Object -Unique)
         if ($ListPorts) {
             $recognized = if ($boards.Count) { $boards -join ', ' } else { 'none' }
@@ -114,12 +171,11 @@ if ($ListPorts -or (-not $DashboardOnly -and $Port -and $Port -ne 'none')) {
             Write-Warning "Could not select one USB-serial adapter. Available COM ports: $available. Use -Port COMx to select the ESP32. Continuing without the bridge."
             $Port = ''
         }
-    } elseif ($ports -notcontains $Port) {
+    } elseif (-not $DashboardOnly -and $Port -and $Port -ne 'none' -and $ports -notcontains $Port) {
         Write-Warning "$Port is currently unavailable. Available COM ports: $available. The bridge will retry until the selected port is available."
     }
-} else {
-    $Port = ''
 }
+if ($DashboardOnly -or $Port -eq 'none') { $Port = '' }
 
 if ($Fish -and -not $startCamera) {
     throw "-Fish requires the camera. Remove -NoCamera or -DashboardOnly to start tracking."
