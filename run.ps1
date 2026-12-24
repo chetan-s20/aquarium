@@ -16,6 +16,9 @@ param(
     [int]$Camera = 1,        # USB tank camera; 0 is usually the laptop's own camera
     [ValidatePattern('^[A-Za-z0-9_-]{1,19}$')]
     [string]$Tank = "tank-1",
+    [ValidateSet("auto", "dshow", "msmf")]
+    [string]$CameraBackend = "auto",
+    [switch]$ProbeCameras,
     [ValidateRange(1, 2147483647)]
     [int]$Every = 5,         # seconds per stored board reading: 5 while calibrating, 60 after
     [switch]$Fish,           # also fish activity + tracker; on an empty tank they record only noise
@@ -129,6 +132,18 @@ function Install-Cp210xDriver {
     }
 }
 
+if ($ProbeCameras) {
+    Install-Tool "Python 3.11+" "Python.Python.3.11" { Test-Python }
+    if ((Invoke-Quiet { python -c "import cv2; print('ready')" }) -ne 'ready') {
+        python -m pip install "opencv-python>=4.10"
+        if ($LASTEXITCODE) { throw "Installing OpenCV failed." }
+    }
+    python "$root\ml\camera_stream.py" --probe --backend ($CameraBackend.ToLowerInvariant())
+    if ($LASTEXITCODE) { throw "Camera preview failed. Check the output above." }
+    return
+}
+
+$CameraBackend = $CameraBackend.ToLowerInvariant()
 $startCamera = -not ($DashboardOnly -or $NoCamera)
 if ($ListPorts -or $InstallCp210xDriver -or (-not $DashboardOnly -and $Port -and $Port -ne 'none')) {
     $needsDriver = @(Find-Cp210xWithoutPort)
@@ -264,7 +279,7 @@ Wait-Http "http://127.0.0.1:8000/health" "Live API" {
     $health = $response.Content | ConvertFrom-Json
     $health.status -eq 'ok' -and $health.database -eq 'ok' -and $health.simulation_mode -is [bool] -and -not $health.simulation_mode
 }
-if ($startCamera) { Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank" 8081 }
+if ($startCamera) { Start-Part "camera" $root "python ml/camera_stream.py --source $Camera --tank $Tank --backend $CameraBackend" 8081 }
 if ($Port) { Start-Part "ESP32 board" "$root\backend" "python scripts/serial_bridge.py --port $Port --tank $Tank --every $Every" }
 Start-Part "dashboard" "$root\frontend" "npm.cmd run dev -- --port 5173 --strictPort" 5173
 if ($Fish) {

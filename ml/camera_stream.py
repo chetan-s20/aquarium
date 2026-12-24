@@ -39,9 +39,46 @@ class Latest:
             return self.seq, self.jpeg
 
 
-def capture(source: str, latest: Latest, quality: int = 90) -> None:
+CAMERA_BACKENDS = {"auto": cv2.CAP_ANY, "dshow": cv2.CAP_DSHOW, "msmf": cv2.CAP_MSMF}
+
+
+def probe_cameras(backend: int) -> None:
+    """Preview each camera that delivers frames, using the same backend as streaming."""
+    print("Close other camera apps. In each preview, press N for the next camera or Q to quit.", flush=True)
+    found = False
+    for index in range(10):
+        print(f"Checking camera index {index}...", flush=True)
+        cap = cv2.VideoCapture(index, backend)
+        try:
+            if not cap.isOpened():
+                continue
+            ok, frame = cap.read()
+            if not ok:
+                continue
+            found = True
+            title = f"Camera {index} ({cap.getBackendName()}) - N: next, Q: quit"
+            try:
+                while ok:
+                    cv2.imshow(title, frame)
+                    key = cv2.waitKey(30) & 0xFF
+                    if key in (27, ord("q"), ord("Q")):
+                        return
+                    if key in (ord("n"), ord("N")) or cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1:
+                        break
+                    ok, frame = cap.read()
+            finally:
+                cv2.destroyAllWindows()
+        finally:
+            cap.release()
+    if not found:
+        print("No camera delivered frames for indexes 0 through 9 with this backend.", flush=True)
+
+
+def capture(source: str, latest: Latest, quality: int = 90, *, backend: int = cv2.CAP_ANY) -> None:
     while True:
-        cap = cv2.VideoCapture(int(source) if source.isdigit() else source)
+        cap = cv2.VideoCapture(int(source), backend) if source.isdigit() else cv2.VideoCapture(source)
+        if cap.isOpened():
+            print(f"Opened camera source {source} with {cap.getBackendName()}", flush=True)
         misses = 0
         while cap.isOpened() and misses < 50:
             ok, frame = cap.read()
@@ -88,14 +125,22 @@ def make_handler(latest: Latest, path: str):
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Serve one tank camera as an MJPEG stream")
-    ap.add_argument("--source", required=True, help="camera index like 1, or a video file")
-    ap.add_argument("--tank", required=True, help="tank id; the stream is /<tank>.mjpg")
+    ap.add_argument("--source", help="camera index like 1, or a video file")
+    ap.add_argument("--tank", help="tank id; the stream is /<tank>.mjpg")
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 lets phones on the network watch (no login)")
     ap.add_argument("--port", type=int, default=8081)
+    ap.add_argument("--backend", choices=CAMERA_BACKENDS, default="auto", help="OpenCV camera backend")
+    ap.add_argument("--probe", action="store_true", help="Preview the camera indexes without starting a stream")
     args = ap.parse_args()
+    backend = CAMERA_BACKENDS[args.backend]
+    if args.probe:
+        probe_cameras(backend)
+        return
+    if args.source is None or args.tank is None:
+        ap.error("--source and --tank are required to stream")
 
     latest = Latest()
-    threading.Thread(target=capture, args=(args.source, latest), daemon=True).start()
+    threading.Thread(target=capture, args=(args.source, latest), kwargs={"backend": backend}, daemon=True).start()
     server = ThreadingHTTPServer((args.host, args.port), make_handler(latest, f"/{args.tank}.mjpg"))
     print(f"live view: http://{args.host}:{args.port}/{args.tank}.mjpg", flush=True)
     server.serve_forever()

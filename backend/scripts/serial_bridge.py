@@ -128,8 +128,11 @@ def main() -> None:
             with serial.Serial(args.port, args.baud, timeout=1) as port:
                 log.info("reading %s, storing tank %s to %s every %s s", args.port, args.tank, api, args.every)
                 window, end = Window(), time.monotonic() + args.every
+                received_bytes = 0
                 while True:
-                    window.add(port.readline().decode(errors="replace"))
+                    raw = port.readline()
+                    received_bytes += len(raw)
+                    window.add(raw.decode(errors="replace"))
                     if time.monotonic() < end:
                         continue
                     refresh_mapping()
@@ -138,11 +141,19 @@ def main() -> None:
                         log.info(", ".join(f"{r['sensor_id'].removeprefix(args.tank + '-')} "
                                            f"{r.get('value', r.get('raw_value'))}" for r in readings))
                         handle(json.dumps(readings).encode(), lambda r: post_reading(api, key, r))
-                    else:
-                        log.warning("no data from the board in the last %s s", args.every)
-                    if window.lines():
-                        report_lines(window.lines())
+                    lines = window.lines()
+                    if lines:
+                        report_lines(lines)
+                    if not readings:
+                        if lines:
+                            log.warning("received board fields with no mapped readings: %s", ", ".join(sorted(lines)))
+                        elif received_bytes:
+                            log.warning("received %s bytes with no usable sensor readings; check firmware output at %s baud",
+                                        received_bytes, args.baud)
+                        else:
+                            log.warning("received no serial bytes from %s in the last %s s", args.port, args.every)
                     window, end = Window(), time.monotonic() + args.every
+                    received_bytes = 0
         except serial.SerialException as e:
             log.error("serial port problem (%s); retrying in 5 s", e)
             time.sleep(5)

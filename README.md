@@ -92,6 +92,8 @@ the affected service windows before relaunching so they pick up the new settings
 | `-ListPorts` | off | Show available COM ports and recognized USB-serial adapters, then exit. |
 | `-InstallCp210xDriver` | off | Download and install the Silicon Labs CP210x driver with Windows administrator approval. |
 | `-Camera` | `1` | USB tank camera index. Index 0 is usually the laptop's own camera. |
+| `-ProbeCameras` | off | Preview camera indexes without starting the services. Press N for the next camera or Q to quit. |
+| `-CameraBackend` | `auto` | OpenCV capture backend. Try `dshow` or `msmf` if the wrong camera opens. Use the same backend for the probe and live stream. |
 | `-NoCamera` | off | Skip the camera while allowing the serial bridge to run. |
 | `-Tank` | `tank-1` | Live tank ID to register and monitor, up to 19 letters, digits, underscores or hyphens. |
 | `-Every` | `5` | Seconds per stored board reading. Use 60 after calibration. |
